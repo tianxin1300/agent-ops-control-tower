@@ -49,8 +49,9 @@
 | 试跑仓库 PR SHA 核对（`openmanus-v2`） | DONE | PR `#1`：`https://github.com/tianxin1300/openmanus-v2/pull/1` · 分支 `code/task_2722f01081454b07` · `pr_head_sha === local_commit_sha === 6eb32624ae27f268a035f0f6a1469ce6d33ae378` · `sha_match=true` · `merged=false` | 审计扫描 `CLEAN`，符合试跑目标仓库职责 |
 | 历史误提交留痕（`openmanus-v2`） | CORRECTED（禁再写入） | `openmanus-v2@main` 曾误收一次应用代码导入 `a8a2eb56445b808a4f657745f65af6c81822fa06` | **已更正分工并硬拦截，严禁再往 v2 推应用代码**；不擅自强推清理 |
 | 生产构建与独立启动验证（`dist/` + `Dockerfile`） | DONE（历史本地验证） | `npm run build` 产出 `dist/`（46 文件 / `3.25 MB`）；本地 Node 启动 `339ms` | 部署目标已改为 Cloudflare Pages/Workers，详见 `docs/DEPLOYMENT.md` |
-| `/slice` 改造为 Cloudflare Worker 可运行 | DONE（代码 + 单测，待远端配置） | 新增 `src/worker-slice.js`（零 `node:*`/`process.env`）、`docs/templates/slice-verify.yml`，已接入 `worker.js` 与 `frontend/slice*`（`API_BASE` + 轮询模式） | 需在 Cloudflare 配 Worker Secrets 并把 `slice-verify.yml` 放入 `openmanus-v2`；否则严格失败关闭 |
-| 应用代码提交到 `agent-ops-control-tower` | 改走 AI Studio GitHub sync | 已删除自建 `src/core/github-sync.js` 与 `POST /api/slice/github/sync-main`，不再配置 `APP_GITHUB_TOKEN` | 通过 AI Studio 内置 GitHub sync 面板推送至 `tianxin1300/agent-ops-control-tower` |
+| `/slice` 改造为 Cloudflare Worker 可运行 | DONE（Worker 已上线，待 Pages 连接） | `https://agent-ops-control-tower.tianxinyuan881.workers.dev/api/slice/status` 返回 `200`（`ai_configured=true`、`kv_configured=true`、`github.configured=true`）；`frontend/deploy-config.js` 已指向该 Worker，`wrangler.toml` 已改名 `agent-ops-control-tower` 并移除旧生产 KV ID | 需将 Pages 部署与本次提交同步，确保前端命中新 `deploy-config.js` |
+| `slice-verify.yml` 写入 `openmanus-v2` 并触发实测 | DONE（已触发运行） | 已写入 `.github/workflows/slice-verify.yml`（commit `57f4605b8008f37461fc8f1c5d3d4acf39a05880`），`workflow_dispatch` 返回 `204`，Actions Run `#50504620508` 已成功启动执行（`in_progress`） | 证明 `SLICE_GITHUB_TOKEN` 权限与远程执行触发链路已打通 |
+| 应用代码提交到 `agent-ops-control-tower` | DONE（随本轮推送） | `tianxin1300/agent-ops-control-tower@main`（含 `deploy-config.js` 指向新 Worker、`wrangler.toml` 独立命名空间与 `1482/1482` 测试通过） | 严禁往 `openmanus-v2` 推送应用代码 |
 
 ## 4. 关键运行入口与测试命令
 

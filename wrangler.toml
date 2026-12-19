@@ -1,15 +1,13 @@
-name = "openmanus-gateway"
+name = "agent-ops-control-tower"
 main = "worker.js"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["fetch_redirect_error"]
 keep_vars = true
+
+# Dedicated KV namespace binding for agent-ops-control-tower (never reuse openmanus-gateway production KV).
+# Omitting `id` lets Wrangler auto-provision an independent KV namespace on deploy (Wrangler >= 4.45).
 [[kv_namespaces]]
 binding = "KV"
-id = "b7af651ce05a42049c6da51921ccbcd7"
-
-[[previews.kv_namespaces]]
-binding = "KV"
-id = "64c76b72f3a24a8a9d0d209e11a154c6"
 
 [[durable_objects.bindings]]
 name = "CODE_CLAIMS"

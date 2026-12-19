@@ -49,6 +49,6 @@
 1. 用 AI Studio 内置 GitHub sync 将本仓库最新代码同步到 `tianxin1300/agent-ops-control-tower@main`。
 2. 在 **Cloudflare Dashboard → Workers & Pages**：
    - **Pages（`zhineng`）**：连接 `agent-ops-control-tower`，Build output directory 填 `frontend`。
-   - **Worker（`openmanus-gateway`）**：连接 `agent-ops-control-tower`，使用根目录 `wrangler.toml`（确保 `KV` 绑定与上述 Secrets 配齐）。
-3. 将 `docs/templates/slice-verify.yml` 提交到试跑目标仓 `tianxin1300/openmanus-v2` 的 `.github/workflows/slice-verify.yml`。
-4. 验证：`GET https://openmanus-gateway.tianxinyuan881.workers.dev/api/slice/status` 返回 `runtime: "cloudflare-worker"`、`kv_configured: true`、`ai_configured: true`、`github.configured: true`。
+   - **Worker（`agent-ops-control-tower`）**：连接 `agent-ops-control-tower`，使用根目录 `wrangler.toml`（已改名 `agent-ops-control-tower` 并移除旧生产 KV ID，使用独立 `KV` 命名空间）。
+3. 将 `docs/templates/slice-verify.yml` 提交到试跑目标仓 `tianxin1300/openmanus-v2` 的 `.github/workflows/slice-verify.yml`（已完成）。
+4. 验证：`GET https://agent-ops-control-tower.tianxinyuan881.workers.dev/api/slice/status` 返回 `runtime: "cloudflare-worker"`、`kv_configured: true`、`ai_configured: true`、`github.configured: true`。

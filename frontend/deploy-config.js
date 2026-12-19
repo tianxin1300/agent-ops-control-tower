@@ -1,1 +1,1 @@
-window.DEPLOY_CONFIG = { API_BASE: "https://openmanus-gateway.tianxinyuan881.workers.dev" };
+window.DEPLOY_CONFIG = { API_BASE: "https://agent-ops-control-tower.tianxinyuan881.workers.dev" };

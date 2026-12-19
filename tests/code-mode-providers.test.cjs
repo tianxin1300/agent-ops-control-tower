@@ -1204,6 +1204,8 @@ test('local HTTP integration: frontend-style API request reaches the real Worker
   const modulePath = path.join(tempDir, 'worker.mjs');
   await fs.promises.copyFile(path.join(root, 'worker.js'), modulePath);
   await fs.promises.copyFile(path.join(root, 'github-app.js'), path.join(tempDir, 'github-app.js'));
+  await fs.promises.mkdir(path.join(tempDir, 'src'), { recursive: true });
+  await fs.promises.copyFile(path.join(root, 'src', 'worker-slice.js'), path.join(tempDir, 'src', 'worker-slice.js'));
   let server;
   try {
     const workerModule = await import(pathToFileURL(modulePath).href + '?test=' + Date.now());

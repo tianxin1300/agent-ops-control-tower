@@ -98,5 +98,5 @@ test('layered validation runs L1/L2 independently and uses the local browser mat
     false,
     'Worker production deployment is owned by Cloudflare Workers Builds, not a GitHub Actions Wrangler workflow'
   );
-  assert.match(wrangler, /^name = "openmanus-gateway"$/m, 'main Worker deployment must target the formal Worker, not a temporary PR preview');
+  assert.match(wrangler, /^name = "agent-ops-control-tower"$/m, 'main Worker deployment must target agent-ops-control-tower, not a temporary PR preview');
 });
