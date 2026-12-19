@@ -4,5 +4,6 @@
   "runtime": "nodejs",
   "node": ">=22",
   "local": { "host": "127.0.0.1", "port": 3000, "health": "/healthz" },
-  "entrypoints": { "server": "server.js", "worker": "worker.js", "frontend": "frontend/index.html" }
+  "entrypoints": { "server": "server.js", "worker": "worker.js", "frontend": "frontend/index.html", "slice": "frontend/slice.html" },
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

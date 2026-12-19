@@ -1,0 +1,11 @@
+node_modules/
+.env
+.env.*
+!.env.example
+.slice-runtime/
+.slice-workspace/
+*.pem
+*.key
+id_rsa*
+.DS_Store
+*.log

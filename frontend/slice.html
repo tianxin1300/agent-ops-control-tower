@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>聚合体 · Slice 1 本地执行与审批工作台</title>
+  <meta name="description" content="Node.js 本地优先第一切片：聊天发指令 → 真实 AI 改文件 → 隔离执行器验证 → 日志实时流 → 停在待审批。">
+  <link rel="stylesheet" href="/slice/styles.css?v=20261219-4">
+</head>
+<body>
+  <div class="sl-app">
+    <header class="sl-header">
+      <div class="sl-brand">
+        <span class="sl-logo">集</span>
+        <div>
+          <h1>聚合体 · Slice 1 执行与审批链</h1>
+          <p class="sl-subtitle">Node.js 本地优先 · 聊天指令 → 真实 AI 改码 → 隔离执行器验证 → 实时日志 → 停在待审批</p>
+        </div>
+      </div>
+      <div class="sl-header-actions">
+        <span id="sl-ai-badge" class="sl-meta-tag">AI 检测中...</span>
+        <span id="sl-gh-badge" class="sl-meta-tag">GitHub 检测中...</span>
+        <span id="sl-exec-badge" class="sl-meta-tag">执行器: local-node-process</span>
+        <button id="sl-reset-btn" type="button" class="sl-btn sl-btn-ghost">重置沙箱</button>
+        <a href="/" class="sl-btn sl-btn-ghost">返回原工作台</a>
+      </div>
+    </header>
+
+    <nav class="sl-mobile-nav" aria-label="手机端快捷跳转">
+      <button type="button" class="sl-mob-btn active" data-jump="sl-log-block">实时日志</button>
+      <button type="button" class="sl-mob-btn" data-jump="sl-git-block">Git/Diff</button>
+      <button type="button" class="sl-mob-btn" data-jump="sl-approval-anchor">待审批</button>
+      <button type="button" class="sl-mob-btn" data-jump="sl-left-pane">指令/记录</button>
+    </nav>
+
+    <main class="sl-grid">
+      <!-- Left: Chat Instruction & Run History -->
+      <section class="sl-pane sl-left" id="sl-left-pane">
+        <div class="sl-section-head">
+          <h2>指令入口</h2>
+        </div>
+        <form id="sl-run-form" class="sl-form">
+          <label for="sl-instruction" class="sl-label">自然语言修改指令</label>
+          <textarea id="sl-instruction" rows="5" placeholder="例如：在 src/math.js 中新增 multiply(a, b) 并补齐测试..." required></textarea>
+          <div class="sl-form-row">
+            <select id="sl-verify-cmd" aria-label="验证命令" class="sl-select">
+              <option value="node --test">node --test</option>
+              <option value="npm test">npm test</option>
+            </select>
+            <button id="sl-fill-trial" type="button" class="sl-btn sl-btn-ghost">填入试跑指令</button>
+          </div>
+          <div class="sl-form-row">
+            <button id="sl-start-btn" type="submit" class="sl-btn sl-btn-primary sl-grow">发送并执行</button>
+            <button id="sl-cancel-btn" type="button" class="sl-btn sl-btn-danger" disabled>取消</button>
+          </div>
+        </form>
+
+        <div class="sl-section-head sl-mt">
+          <h2>运行记录</h2>
+          <span id="sl-run-count" class="sl-count">0</span>
+        </div>
+        <div id="sl-run-list" class="sl-run-list">
+          <p class="sl-empty">暂无运行记录</p>
+        </div>
+      </section>
+
+      <!-- Center: Stepper, Live Executor Terminal, Diff & Approval Gate -->
+      <section class="sl-pane sl-center">
+        <div class="sl-stepper" id="sl-stepper" aria-label="执行阶段">
+          <div class="sl-step" data-step="RECEIVED">1. 接收</div>
+          <div class="sl-step" data-step="CONTEXT_BOUND">2. 上下文</div>
+          <div class="sl-step" data-step="PLANNED">3. AI 规划</div>
+          <div class="sl-step" data-step="EDITING">4. 改码暂存</div>
+          <div class="sl-step" data-step="VERIFYING">5. 执行验证</div>
+          <div class="sl-step" data-step="AWAITING_APPROVAL">6. 待审批</div>
+          <div class="sl-step" data-step="FINAL">7. 终态</div>
+        </div>
+
+        <div id="sl-error-banner" class="sl-banner sl-banner-error" hidden></div>
+        <div id="sl-approval-anchor"></div>
+
+        <!-- Approval Gate -->
+        <div id="sl-approval-bar" class="sl-approval" hidden>
+          <div class="sl-approval-info">
+            <strong id="sl-approval-title">已暂停在待审批状态</strong>
+            <div class="sl-approval-meta">
+              <span id="sl-approval-verify"></span>
+              <code id="sl-approval-fp" class="sl-mono"></code>
+            </div>
+            <p id="sl-approval-note" class="sl-approval-note"></p>
+          </div>
+          <div class="sl-approval-actions">
+            <button id="sl-approve-btn" type="button" class="sl-btn sl-btn-primary">批准并应用到工作区</button>
+            <button id="sl-reject-btn" type="button" class="sl-btn sl-btn-danger">拒绝并丢弃</button>
+          </div>
+        </div>
+
+        <div class="sl-panel-block" id="sl-log-block">
+          <div class="sl-section-head">
+            <h2>实时日志（SSE）</h2>
+            <span id="sl-exec-meta" class="sl-count">等待运行</span>
+          </div>
+          <pre id="sl-log-output" class="sl-terminal">提交指令后，AI 规划、文件变更和 LocalNodeExecutor 的 stdout/stderr 将在此实时输出。</pre>
+        </div>
+
+        <div class="sl-panel-block" id="sl-git-block">
+          <div class="sl-section-head">
+            <h2>Git 提交与 diff</h2>
+            <div class="sl-form-row">
+              <span id="sl-git-meta" class="sl-count">等待提交</span>
+              <button id="sl-push-pr-btn" type="button" class="sl-btn sl-btn-ghost" disabled>推送 code 分支并开 PR（不合并）</button>
+            </div>
+          </div>
+          <div id="sl-git-summary" class="sl-git-summary">
+            <div class="sl-git-kv"><span>task_id</span><code id="sl-git-task-id" class="sl-mono">-</code></div>
+            <div class="sl-git-kv"><span>分支</span><code id="sl-git-branch" class="sl-mono">-</code></div>
+            <div class="sl-git-kv"><span>base SHA</span><code id="sl-git-base-sha" class="sl-mono">-</code></div>
+            <div class="sl-git-kv"><span>commit SHA</span><code id="sl-git-commit-sha" class="sl-mono">-</code></div>
+          </div>
+          <div id="sl-gh-pr-box" class="sl-git-summary" hidden>
+            <div class="sl-git-kv"><span>PR</span><a id="sl-gh-pr-link" class="sl-mono" target="_blank" rel="noopener noreferrer">-</a></div>
+            <div class="sl-git-kv"><span>远端分支</span><code id="sl-gh-pr-branch" class="sl-mono">-</code></div>
+            <div class="sl-git-kv"><span>PR HEAD SHA</span><code id="sl-gh-pr-sha" class="sl-mono">-</code></div>
+            <div class="sl-git-kv"><span>SHA 核对 / 状态</span><code id="sl-gh-pr-match" class="sl-mono">-</code></div>
+          </div>
+          <pre id="sl-git-diff" class="sl-git-diff">暂无 git diff 输出</pre>
+        </div>
+
+        <div class="sl-panel-block">
+          <div class="sl-section-head">
+            <h2>AI 修改 Diff（隔离暂存区）</h2>
+            <span id="sl-diff-meta" class="sl-count">0 个文件</span>
+          </div>
+          <div id="sl-diff-container" class="sl-diffs">
+            <p class="sl-empty">尚无变更差异</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Workspace Files / Audit Ledger / Deferred Interfaces -->
+      <section class="sl-pane sl-right">
+        <div class="sl-tabs" role="tablist">
+          <button type="button" class="sl-tab active" data-tab="workspace" role="tab" aria-selected="true">沙箱文件</button>
+          <button type="button" class="sl-tab" data-tab="audit" role="tab" aria-selected="false">审计日志</button>
+          <button type="button" class="sl-tab" data-tab="interfaces" role="tab" aria-selected="false">预留接口</button>
+        </div>
+
+        <div id="sl-tab-workspace" class="sl-tab-panel active">
+          <div id="sl-file-list" class="sl-file-list"></div>
+          <div class="sl-file-preview-head">
+            <code id="sl-file-name" class="sl-mono">选择文件查看内容</code>
+          </div>
+          <pre id="sl-file-content" class="sl-code-view"></pre>
+        </div>
+
+        <div id="sl-tab-audit" class="sl-tab-panel">
+          <div id="sl-audit-list" class="sl-audit-list">
+            <p class="sl-empty">暂无审计事件</p>
+          </div>
+        </div>
+
+        <div id="sl-tab-interfaces" class="sl-tab-panel">
+          <p class="sl-hint">以下 P 层仅定义接口契约（调用返回 <code>501 NOT_IMPLEMENTED</code>），本切片未实现：</p>
+          <div id="sl-iface-list" class="sl-iface-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/slice/app.js?v=20261219-4"></script>
+</body>
+</html>

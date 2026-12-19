@@ -12,5 +12,8 @@
   "type": "module",
   "engines": {
     "node": ">=22"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0"
   }
 }

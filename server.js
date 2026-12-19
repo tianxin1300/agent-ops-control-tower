@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import worker, { CodeClaimDO, CodeRunnerDO } from './worker.js';
+import { createSliceHandler } from './src/slice-routes.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const MIME = new Map([
@@ -110,6 +111,7 @@ async function serveStatic(pathname, response, staticRoot) {
 
 export function createServer({ env = createLocalEnv(), root = ROOT, workerImpl = worker, maxBodyBytes = 20 * 1024 * 1024 } = {}) {
   const staticRoot = path.resolve(root, 'frontend');
+  const sliceHandler = createSliceHandler({ rootDir: root });
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -123,9 +125,13 @@ export function createServer({ env = createLocalEnv(), root = ROOT, workerImpl =
         res.end('window.DEPLOY_CONFIG = Object.freeze({ API_BASE: "" });');
         return;
       }
+      if (url.pathname.startsWith('/api/slice')) {
+        if (await sliceHandler(req, res, url)) return;
+      }
       const isWorkerRoute = ['/api', '/v1', '/s', '/agg', '/debug', '/register', '/feishu'].some((prefix) => url.pathname === prefix || url.pathname.startsWith(prefix + '/')) || url.pathname === '/openmanus_tools.yaml' || url.pathname === '/openmanus_tools.yml';
       if (!isWorkerRoute) {
-        if (await serveStatic(url.pathname, res, staticRoot)) return;
+        const mappedPath = ['/slice', '/slice/', '/slice/index.html'].includes(url.pathname) ? '/slice.html' : url.pathname;
+        if (await serveStatic(mappedPath, res, staticRoot)) return;
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); res.end('Not Found'); return;
       }
       const chunks = []; let size = 0;

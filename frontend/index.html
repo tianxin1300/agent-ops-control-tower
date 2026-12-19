@@ -799,6 +799,24 @@ a,.om-project-dot,.om-current-model{color:#d4d4d8!important}
 #wb button,#wb input,#wb textarea,#wb select{background:#27272a!important;color:#e4e4e7!important;border-color:#3f3f46!important;box-shadow:none!important}
 #wb .wb-tab.on,#wb .wb-chain-step,#wb-term-tabs{background:#202024!important;color:#f4f4f5!important;border-color:#3f3f46!important}
 *{accent-color:var(--om-link)}
+.slice-entry-link{display:inline-flex!important;align-items:center;justify-content:center;gap:4px;padding:6px 11px!important;border:1px solid #3b82f6!important;border-radius:9px!important;background:#1d4ed8!important;color:#ffffff!important;font-size:12px!important;font-weight:700!important;text-decoration:none!important;white-space:nowrap!important;min-height:34px}
+.slice-entry-link:hover{background:#2563eb!important;color:#ffffff!important}
+.slice-home-card{flex:0 0 auto;margin:10px 14px 4px;padding:16px;border:1px solid #303036;border-radius:14px;background:linear-gradient(180deg,#18181b,#131316);color:#f4f4f5;display:flex;flex-direction:column;gap:10px}
+.slice-home-card[hidden]{display:none!important}
+.slice-home-top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.slice-home-title{margin:0;font-size:15px;font-weight:700;color:#ffffff}
+.slice-home-sub{margin:2px 0 0;font-size:12px;color:#a1a1aa;line-height:1.5}
+.slice-home-meta{display:flex;flex-wrap:wrap;gap:6px;font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#d4d4d8}
+.slice-home-tag{padding:3px 8px;border:1px solid #3f3f46;border-radius:6px;background:#202024}
+.slice-home-tag.ok{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.16);color:#86efac}
+.slice-home-tag.warn{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.16);color:#fcd34d}
+.slice-home-actions{display:flex;gap:8px;flex-wrap:wrap}
+.slice-home-cta{flex:1 1 200px;min-height:42px;padding:9px 16px!important;border:1px solid #3b82f6!important;border-radius:10px!important;background:#2563eb!important;color:#ffffff!important;font-size:13px!important;font-weight:700!important;text-decoration:none!important;display:inline-flex!important;align-items:center;justify-content:center}
+.slice-home-cta:hover{background:#1d4ed8!important}
+.slice-home-dismiss{min-height:42px;padding:9px 12px!important;border-radius:10px!important;font-size:12px!important}
+.slice-auth-link{display:flex;align-items:center;justify-content:center;margin-top:12px;min-height:40px;padding:8px 12px;border:1px solid #3b82f6!important;border-radius:10px;background:#1e3a8a!important;color:#ffffff!important;font-size:12px;font-weight:700;text-decoration:none!important}
+.slice-auth-link:hover{background:#1d4ed8!important}
+@media(max-width:640px){.slice-home-card{margin:8px 10px 4px;padding:14px}.slice-entry-link{padding:5px 9px!important;font-size:11px!important}}
 </style>
 <style id="runner-terminal-page-style">
 .runner-terminal-open{display:inline-flex!important;align-items:center;gap:6px}
@@ -858,6 +876,7 @@ body.runner-terminal-open{overflow:hidden!important}
       <button id="art-toggle" class="sec header-action" type="button" title="打开 / 关闭右侧文件预览" aria-label="文件预览"><span class="action-icon" aria-hidden="true">▤</span><span class="action-label">预览</span><span id="art-badge" class="art-badge" hidden></span></button>
       <button id="chat-agent-registry-open" class="sec header-action" type="button" aria-haspopup="dialog" aria-controls="workspace-agent-dialog" aria-expanded="false" title="查看与开发台共用的 Agent 登记簿">Agent</button>
        <button id="wb-open" class="sec header-action" type="button" title="开发台：在线编辑 index.html / 实时预览 / 终端" aria-label="开发台"><span class="action-icon" aria-hidden="true">⌘</span><span class="action-label">开发台</span></button>
+      <a href="/slice" id="slice-open" class="sec header-action slice-entry-link" title="打开 Slice 1 试跑工作台（查看实时日志与 Git Diff）">试跑台</a>
       <button id="share" class="sec header-action" title="分享当前对话"><span class="action-icon" aria-hidden="true">↗</span><span class="action-label">分享</span></button>
       <button id="msg-select" class="sec header-action" type="button" title="选择消息：批量复制 / 导出 / 打包 / 存资料 / 删除" aria-label="选择消息"><span class="action-icon" aria-hidden="true">☑</span><span class="action-label">选择</span></button>
       <button id="chat-export" class="sec header-action" type="button" title="导出整段对话（Word / PDF / HTML）"><span class="action-icon" aria-hidden="true">↓</span><span class="action-label">导出</span></button>
@@ -880,6 +899,22 @@ body.runner-terminal-open{overflow:hidden!important}
     </div>
   </div>
   <div id="status" role="status" aria-live="polite">正在读取后端状态…<button id="status-refresh" type="button" title="重新检查服务状态" aria-label="重新检查服务状态">↻</button></div>
+  <section id="slice-home-card" class="slice-home-card" aria-label="Slice 1 本地试跑入口">
+    <div class="slice-home-top">
+      <div>
+        <h2 class="slice-home-title">Slice 1 试跑工作台（日志 / Git Diff / 待审批）</h2>
+        <p class="slice-home-sub">查看真实 AI 改码、隔离执行器 <code>node --test</code> 实时日志、commit SHA 与完整 git diff。</p>
+      </div>
+    </div>
+    <div id="slice-home-meta" class="slice-home-meta">
+      <span class="slice-home-tag ok" id="slice-home-state">正在读取本地执行器状态…</span>
+      <span class="slice-home-tag" id="slice-home-run" hidden></span>
+    </div>
+    <div class="slice-home-actions">
+      <a href="/slice" class="slice-home-cta">进入试跑台（看日志和 Diff）→</a>
+      <button type="button" id="slice-home-hide" class="slice-home-dismiss">收起卡片</button>
+    </div>
+  </section>
   <div id="msgs"></div>
   <div id="msel-bar" hidden>
     <div class="ms-r1"><b id="msel-n">已选 0 条</b><button type="button" data-ms="all">全选</button><button type="button" data-ms="inv">反选</button><button type="button" data-ms="user">只选我的</button><button type="button" data-ms="ai">只选 AI</button><button type="button" data-ms="done" class="ms-done">完成</button></div>
@@ -947,7 +982,7 @@ body.runner-terminal-open{overflow:hidden!important}
 </div></div>
 <div id="connector-mask" aria-hidden="true"><div id="connector-card" role="dialog" aria-label="连接器"><div class="attach-head"><strong>连接器</strong><button id="connector-x" class="sheet-close" type="button" aria-label="关闭连接器">×</button></div><p class="connector-copy">连接外部服务后，可以把资料库、任务和工具带入对话。</p><div id="connector-items" class="connector-items"><button type="button" data-connector="资料库">▥ <span>资料库</span><em>未连接</em></button><button type="button" data-connector="任务服务">☷ <span>任务服务</span><em>未连接</em></button><button type="button" data-connector="创作工具">✣ <span>创作工具</span><em>未连接</em></button></div></div></div>
 
-<div id="auth-mask" role="dialog" aria-modal="true" aria-label="登录聚合体"><div id="auth-card"><div class="auth-brand"><div class="auth-mark">M</div><div><h1 class="auth-title">登录聚合体</h1><p class="auth-sub">登录后才能使用聊天、历史记录和文件上传</p></div></div><form id="auth-form"><input id="auth-user" class="auth-field" autocomplete="username" placeholder="手机号或邮箱" required><input id="auth-pw" class="auth-field" type="password" autocomplete="current-password" placeholder="密码（至少 6 位）" required><div id="auth-error" class="auth-error" role="alert"></div><div class="auth-actions"><button id="auth-submit" type="submit">登录</button><button id="auth-register" class="sec" type="button">注册账号</button></div></form><div class="auth-switch">账号由聚合体网关管理，Token 仅保存在当前浏览器</div></div></div>
+<div id="auth-mask" role="dialog" aria-modal="true" aria-label="登录聚合体"><div id="auth-card"><div class="auth-brand"><div class="auth-mark">M</div><div><h1 class="auth-title">登录聚合体</h1><p class="auth-sub">登录后才能使用聊天、历史记录和文件上传</p></div></div><form id="auth-form"><input id="auth-user" class="auth-field" autocomplete="username" placeholder="手机号或邮箱" required><input id="auth-pw" class="auth-field" type="password" autocomplete="current-password" placeholder="密码（至少 6 位）" required><div id="auth-error" class="auth-error" role="alert"></div><div class="auth-actions"><button id="auth-submit" type="submit">登录</button><button id="auth-register" class="sec" type="button">注册账号</button></div></form><a href="/slice" class="slice-auth-link">免登录进入 Slice 1 试跑台（日志 / Diff）→</a><div class="auth-switch">账号由聚合体网关管理，Token 仅保存在当前浏览器</div></div></div>
 <script src="/deploy-config.js?v=d4060b994466c273428d1b6ef1b5c4afa09adb3a"></script>
 <script src="/gateway-client.js?v=45b3fca6f9a74e655f031370f2ea36de60856dbe"></script>
 <script src="/workspace-stores.js?v=861111528a49ce86bfa3b744e90e2e3a43d67055"></script>
@@ -3408,15 +3443,65 @@ async function checkStatus(force = false) {
       if (response.status === 401) { statusRetryAt = Date.now() + 300000; statusBackoffMs = 300000; throw new Error("服务状态检查需要登录，自动重试已暂停 5 分钟"); }
       if (!response.ok) { statusRetryAt = Date.now() + statusBackoffMs; statusBackoffMs = Math.min(300000, statusBackoffMs * 2); throw new Error("服务返回 HTTP " + response.status); }
       const d = await response.json();
-      el.childNodes[0].textContent = d.agg ? "服务已连接" : "⚠️ 服务暂未配置"; el.classList.toggle("ok", !!d.agg);
+      if (d.agg) {
+        el.childNodes[0].textContent = "服务已连接";
+        el.classList.add("ok");
+      } else {
+        const sRes = await fetch("/api/slice/status", {cache: "no-store"}).catch(() => null);
+        const sd = sRes && sRes.ok ? await sRes.json().catch(() => null) : null;
+        if (sd && sd.ok) {
+          el.childNodes[0].textContent = sd.ai_configured ? "本地执行器已就绪（AI 已连接）" : "本地执行器已就绪（点试跑台查看）";
+          el.classList.add("ok");
+        } else {
+          el.childNodes[0].textContent = "本地预览模式（点试跑台进入）";
+          el.classList.remove("ok");
+        }
+      }
       statusRetryAt = 0; statusBackoffMs = 30000; return d;
-    } catch (e) { el.childNodes[0].textContent = "⚠️ 暂时无法连接服务"; el.classList.remove("ok"); return null; }
+    } catch (e) {
+      const sRes = await fetch("/api/slice/status", {cache: "no-store"}).catch(() => null);
+      const sd = sRes && sRes.ok ? await sRes.json().catch(() => null) : null;
+      if (sd && sd.ok) {
+        el.childNodes[0].textContent = "本地执行器已就绪（点试跑台查看）";
+        el.classList.add("ok");
+      } else {
+        el.childNodes[0].textContent = "本地预览模式（点试跑台进入）";
+        el.classList.remove("ok");
+      }
+      return null;
+    }
     finally { el.classList.remove("checking"); statusRequest = null; }
   })();
   return statusRequest;
 }
 $("status-refresh").onclick = () => checkStatus(true);
 checkStatus();
+(function initSliceHomeCard() {
+  const card = document.getElementById("slice-home-card");
+  if (!card) return;
+  const hideBtn = document.getElementById("slice-home-hide");
+  if (hideBtn) hideBtn.onclick = () => { card.hidden = true; };
+  const stateEl = document.getElementById("slice-home-state");
+  const runEl = document.getElementById("slice-home-run");
+  Promise.all([
+    fetch("/api/slice/status", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch("/api/slice/runs", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null),
+  ]).then(([st, rn]) => {
+    if (st && st.ok && stateEl) {
+      stateEl.textContent = st.ai_configured ? ("执行器就绪 · AI: " + st.ai_model) : "执行器就绪（待配置 AI Key）";
+      stateEl.classList.toggle("ok", !!st.ai_configured);
+      stateEl.classList.toggle("warn", !st.ai_configured);
+    } else if (stateEl) {
+      stateEl.textContent = "点击下方按钮进入 /slice 工作台";
+    }
+    const latest = rn && Array.isArray(rn.runs) ? rn.runs[0] : null;
+    if (latest && runEl) {
+      const sha = latest.git && latest.git.commit_sha ? " · sha " + latest.git.commit_sha.slice(0, 8) : "";
+      runEl.textContent = (latest.task_id || latest.id) + " · " + latest.state + sha;
+      runEl.hidden = false;
+    }
+  });
+})();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkStatus(); });
 $("copyall")?.addEventListener("click", () => { const c = getChat(); if (c && c.msgs.length) copy(chatAsText(c)); else toast("没有内容可复制"); });
 $("share").onclick = shareChat;
