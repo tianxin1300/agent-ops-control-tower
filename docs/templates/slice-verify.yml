@@ -1,0 +1,66 @@
+# Copy this template to `.github/workflows/slice-verify.yml` on the trial target repository
+# (e.g. `tianxin1300/openmanus-v2`) so the Cloudflare Worker control plane can dispatch
+# remote verification runs without buying a VPS.
+
+name: slice-verify
+
+on:
+  workflow_dispatch:
+    inputs:
+      task_id:
+        description: "UEAP task_id"
+        required: true
+        type: string
+      run_id:
+        description: "Worker run_id"
+        required: true
+        type: string
+      verify_command:
+        description: "Allowlisted verification command"
+        required: true
+        default: "node --test"
+        type: choice
+        options:
+          - "node --test"
+          - "npm test"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run allowlisted verification
+        shell: bash
+        env:
+          TASK_ID: ${{ inputs.task_id }}
+          RUN_ID: ${{ inputs.run_id }}
+          VERIFY_COMMAND: ${{ inputs.verify_command }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "task_id=${TASK_ID}"
+          echo "run_id=${RUN_ID}"
+          echo "commit_sha=${COMMIT_SHA}"
+          case "${VERIFY_COMMAND}" in
+            "node --test")
+              node --test
+              ;;
+            "npm test")
+              npm test
+              ;;
+            *)
+              echo "Denied verify_command: ${VERIFY_COMMAND}" >&2
+              exit 1
+              ;;
+          esac

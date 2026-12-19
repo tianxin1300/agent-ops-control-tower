@@ -7,7 +7,6 @@ import { SlicePipeline, sanitizeRunForClient } from './core/pipeline.js';
 import { ALLOWED_VERIFY_COMMANDS, resolveSafeWorkspacePath } from './core/policy.js';
 import { readWorkspaceMap, resetSandboxWorkspace, TRIAL_INSTRUCTION } from './core/sandbox.js';
 import { getGithubConfigStatus } from './core/github-pr.js';
-import { publishFullAppToMain } from './core/github-sync.js';
 
 function sendJson(res, status, data) {
   const body = JSON.stringify(data);
@@ -104,44 +103,6 @@ export function createSliceHandler({ rootDir }) {
 
       if (method === 'GET' && p === '/api/slice/runs') {
         sendJson(res, 200, { ok: true, runs: pipeline.listRuns().map(sanitizeRunForClient) });
-        return true;
-      }
-
-      if (method === 'POST' && p === '/api/slice/github/sync-main') {
-        const body = await readJsonBody(req);
-        if (body.confirm_main_sync !== true) {
-          throw new SliceError(
-            ERROR_CODES.INVALID_REQUEST,
-            'Explicit confirm_main_sync: true is required to push full app code to main.',
-            { status: 400 }
-          );
-        }
-        const commitMessage = String(body.commit_message || '').trim() || 'feat: publish full openmanus-v2 application code and handoff ledger';
-        const result = await publishFullAppToMain({
-          rootDir,
-          includeWorkflows: body.include_workflows === true,
-          commitMessage,
-        });
-        await pipeline.audit.append({
-          agModule: 'AG-06',
-          action: 'github.main_synced',
-          actor: { type: 'user', id: 'local-owner', role: 'owner' },
-          result: 'success',
-          riskLevel: 'R2',
-          summary: `Synced full app (${result.file_count} files) to ${result.repo}@${result.branch} (${result.commit_sha.slice(0, 12)}); sha_match=${result.sha_match}`,
-          details: {
-            repo: result.repo,
-            branch: result.branch,
-            parent_sha: result.parent_sha,
-            commit_sha: result.commit_sha,
-            remote_sha: result.remote_sha,
-            sha_match: result.sha_match,
-            file_count: result.file_count,
-            skipped_workflows: result.skipped_workflows,
-            changed: result.changed,
-          },
-        });
-        sendJson(res, 200, { ok: true, sync: result });
         return true;
       }
 

@@ -5,9 +5,10 @@
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node server.js",
+    "start:prod": "NODE_ENV=production node dist/server.js",
     "test": "node --test tests/*.test.cjs",
-    "lint": "node --check server.js && node --check worker.js && node --check github-app.js",
-    "build": "npm run lint && node --check frontend/gateway-client.js && node --check frontend/workspace-home.js && node --check frontend/studio.js"
+    "lint": "node --check server.js && node --check worker.js && node --check github-app.js && node --check src/slice-routes.js && node --check src/worker-slice.js && node --check frontend/slice/app.js",
+    "build": "node scripts/build-prod.mjs"
   },
   "type": "module",
   "engines": {

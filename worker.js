@@ -1,4 +1,5 @@
 import { githubAppRoute, githubAppAccess } from "./github-app.js";
+import { handleSliceWorkerRequest } from "./src/worker-slice.js";
 // openmanus-gateway v99y：一个脑子。飞书消息不再自己猜意图，直接调前端同一个 runWorkChat（同一份 WORK_SYSTEM_PROMPT / 同一个模型轮换 / 同一张 FS_TOOLS）。选哪个工具完全由模型自己定：代码里没有关键词分流、没有白名单、没有预调工具，只给任务结构（工具表 + 会话态 + 多轮循环 + 最终自由文本）。删掉飞书先猜意图那层 / 关键词 if-else / 写文档先搜一遍 / 待办提醒与待办表混用。
 // v100：新增「代码助手」（CODE_SYSTEM_PROMPT / codeLLM / codeAssist，OpenRouter 免费代码模型 → Groq llama-3.3-70b 兜底；可经 GitHub REST 读写文件）。其余代码一行没改。
 // v105：代码模式改成“前端开关 + 对话记忆”：请求带 code_mode:true 就一定进代码模式（不再猜措辞），追问只问一个问题并留在代码模式里；新增 /api/code/pending、/api/code/confirm 给前端 studio.js 的预览面板（推 / 不推按钮）用。
@@ -14573,6 +14574,10 @@ async function codeRunnerOidcClaims(request) {
 async function handle(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === "/api/slice" || path.startsWith("/api/slice/")) {
+      const sliceResponse = await handleSliceWorkerRequest(request, env, ctx);
+      if (sliceResponse) return sliceResponse;
+    }
     if (path === "/api/code" || path.startsWith("/api/code/")) {
       let bodyToken = "", codeBody = {};
       if (request.method !== "GET" && request.method !== "HEAD") {

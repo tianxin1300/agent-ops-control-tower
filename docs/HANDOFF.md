@@ -1,16 +1,19 @@
-# OpenManus v2 仓库交接与执行账本（HANDOFF）
+# Agent Ops Control Tower 仓库交接与执行账本（HANDOFF）
 
-> **单一真相源（Source of Truth）**：`https://github.com/tianxin1300/openmanus-v2`（默认分支：`main`）
-> **更新规则**：后续所有开发、修复、验收、PR 与部署均以本仓库为准；每完成一步，必须同步更新本文件中的状态、精确 Commit SHA、测试证据、PR 链接、阻塞项与下一步。
+> **强制仓库分工与禁令（最高优先级，严禁混淆）**
+> - **应用代码主仓库（唯一真相源）**：`https://github.com/tianxin1300/agent-ops-control-tower`（分支：`main`）
+> - **试跑目标仓库（仅限沙箱验收）**：`https://github.com/tianxin1300/openmanus-v2`
+> - **硬性禁令**：之后**严禁再向 `tianxin1300/openmanus-v2` 提交任何应用代码**。应用代码同步统一走 AI Studio 内置 GitHub sync，不维护自建推送路由、不配 `APP_GITHUB_TOKEN`。
+> - **更新规则**：后续所有应用开发、构建、部署、修复、PR 与验收状态必须同步更新到本文件。
 
 ## 1. 当前架构与切片状态
 
-- **目标形态**：Node.js 22 本地优先（Local-First）+ 可替换执行器抽象（`ExecutorAdapter` / `LocalNodeExecutor`）。
+- **目标形态**：**Cloudflare Pages + Workers 自动部署**（不买 VPS）；`/slice` 控制面运行在 `worker.js`（`src/worker-slice.js`，零 `node:*` 依赖，状态存 `env.KV`），验证执行器切换为 **GitHub Actions 远程执行器**（`docs/templates/slice-verify.yml`）。本地 Node `server.js` 保留作开发回归。
 - **已实现（Slice 1 单条垂直闭环）**：
   - 入口工作台：`/slice`（保留原 `/` 兼容，并在首页顶栏、登录弹窗及主区卡片增加「试跑台」入口，手机端优先展示日志、Git 提交与 Diff）。
   - 链路状态机：`RECEIVED -> CONTEXT_BOUND -> PLANNED -> EDITING -> VERIFYING -> AWAITING_APPROVAL -> APPROVED | REJECTED | FAILED | CANCELLED | TIMED_OUT`。
   - 隔离执行：每轮运行克隆本地基线仓库到 `.slice-runtime/runs/<run_id>/workdir` 的独立分支，执行真实 Gemini 文件编辑与 `LocalNodeExecutor`（`child_process.spawn`, `shell: false`, 限时与可取消），通过 SSE 实时推送日志与状态，严格停在 `AWAITING_APPROVAL` 等待人工指纹校验批准。
-  - 审计与安全：`src/core/audit.js`（追加写 JSONL，自动脱敏凭据）、`src/core/policy.js`（路径越界/敏感文件/命令白名单守卫）、`src/core/github-pr.js`（服务端环境变量注入 `git push` 凭据，禁止明文进入前端/命令行/`.git/config`/日志，PR 后二次拉取核对 `pr.head.sha === local_commit_sha`，绝不自动合并）。
+  - 审计与安全：`src/core/audit.js`（追加写 JSONL，自动脱敏凭据）、`src/core/policy.js`（路径越界/敏感文件/命令白名单守卫）、`src/core/github-pr.js`（仅推送 `code/*` 到试跑目标仓库并核对 SHA，绝不自动合并）。
 - **仅保留接口、尚未实现（调用返回 `501 NOT_IMPLEMENTED`）**：
   - P0：`IdentityProvider`
   - P1：`TeamOrchestrator`
@@ -22,14 +25,14 @@
   - P7：`AgentPackageRegistry`
   - Commercial：`BillingAdapter`
 
-## 2. 服务端环境变量名称（仅列名称，严禁写入明文）
+## 2. 服务端环境变量名称（按仓库职责严格拆分，仅列名称）
 
-| 变量名 | 用途 | 是否必填 |
+| 变量名 | 所属仓库 / 用途 | 是否必填 |
 | --- | --- | --- |
-| `GEMINI_API_KEY` | 服务端调用真实 Gemini 模型生成文件修改（缺失时严格 `AI_KEY_MISSING`，无 Mock 回退） | 必填 |
-| `SLICE_GITHUB_TOKEN` | 仅对目标仓库具备 Contents / Pull requests 读写权限的令牌 | 推送/开 PR/同步时必填 |
-| `SLICE_GITHUB_REPO` | 目标 GitHub 仓库（格式 `owner/repo`，当前为 `tianxin1300/openmanus-v2`） | 推送/开 PR/同步时必填 |
-| `SLICE_GITHUB_BASE_BRANCH` | 基线分支（默认 `main`） | 可选 |
+| `GEMINI_API_KEY` | 服务端调用真实 Gemini 模型（缺失时严格 `AI_KEY_MISSING`，无 Mock 回退） | 必填 |
+| `SLICE_GITHUB_REPO` | 试跑目标仓库（固定为 `tianxin1300/openmanus-v2`，仅用于 `code/*` PR 试跑） | 试跑 PR 必填 |
+| `SLICE_GITHUB_TOKEN` | 仅对试跑目标仓库 `openmanus-v2` 具备 Contents / Pull requests 读写权限的令牌 | 试跑 PR 必填 |
+| `SLICE_GITHUB_BASE_BRANCH` | 试跑目标仓库基线分支（默认 `main`） | 可选 |
 
 更多历史兼容变量占位符见 `.env.example`（全部为空值）。
 
@@ -43,25 +46,29 @@
 | 真实 AI 试跑 #1（`math.js` 扩展） | DONE | `run_978fe68478154a81` / `task_f5fffb9038244f45` · `google-gemini/gemini-helium` · `node --test` `exit=0 (183ms)` · `fp_9345925d98819134246ef52a79769d7a` | 已优化提示词避免单行压缩，停在 `AWAITING_APPROVAL` |
 | 真实 AI 验收 #2（`docs/acceptance/task-sha-live-trial.md`） | DONE | `run_95dcf48a46084a14` / `task_2722f01081454b07` · base `29499009a05a42da85202710d53f927130bda7c0` · commit `6eb32624ae27f268a035f0f6a1469ce6d33ae378` · `node --test` `exit=0 (208ms)` | 真实 `task_id` 已写入文件，原 `.slice-workspace` 未改 |
 | 预览首页与手机端 `/slice` 修复 | DONE | 首页新增「试跑台」顶栏/卡片/登录弹窗入口，消除 `⚠️ 服务暂未配置` 误导提示；`/slice` 手机端日志与 Git/Diff 置顶并加快捷跳转条 | 24/24 测试、构建与 Lint 通过 |
-| 真实 GitHub 空仓库推送与 PR SHA 核对 | DONE | PR `#1`：`https://github.com/tianxin1300/openmanus-v2/pull/1` · 分支 `code/task_2722f01081454b07` · `pr_head_sha === local_commit_sha === 6eb32624ae27f268a035f0f6a1469ce6d33ae378` · `sha_match=true` · `merged=false` | 审计扫描 `CLEAN`，零凭据泄漏 |
-| 完整应用代码提交到 `openmanus-v2 main` | DONE（不含 `.github/workflows/`） | 基于 `29499009a05a42da85202710d53f927130bda7c0` 快进提交（不强推，保留 PR `#1` 历史）；因当前 `SLICE_GITHUB_TOKEN` 无 `workflow` scope，旧 `.github/workflows/*.yml` 暂未推送 | 精确 `main` HEAD SHA 以远端最新提交为准 |
+| 试跑仓库 PR SHA 核对（`openmanus-v2`） | DONE | PR `#1`：`https://github.com/tianxin1300/openmanus-v2/pull/1` · 分支 `code/task_2722f01081454b07` · `pr_head_sha === local_commit_sha === 6eb32624ae27f268a035f0f6a1469ce6d33ae378` · `sha_match=true` · `merged=false` | 审计扫描 `CLEAN`，符合试跑目标仓库职责 |
+| 历史误提交留痕（`openmanus-v2`） | CORRECTED（禁再写入） | `openmanus-v2@main` 曾误收一次应用代码导入 `a8a2eb56445b808a4f657745f65af6c81822fa06` | **已更正分工并硬拦截，严禁再往 v2 推应用代码**；不擅自强推清理 |
+| 生产构建与独立启动验证（`dist/` + `Dockerfile`） | DONE（历史本地验证） | `npm run build` 产出 `dist/`（46 文件 / `3.25 MB`）；本地 Node 启动 `339ms` | 部署目标已改为 Cloudflare Pages/Workers，详见 `docs/DEPLOYMENT.md` |
+| `/slice` 改造为 Cloudflare Worker 可运行 | DONE（代码 + 单测，待远端配置） | 新增 `src/worker-slice.js`（零 `node:*`/`process.env`）、`docs/templates/slice-verify.yml`，已接入 `worker.js` 与 `frontend/slice*`（`API_BASE` + 轮询模式） | 需在 Cloudflare 配 Worker Secrets 并把 `slice-verify.yml` 放入 `openmanus-v2`；否则严格失败关闭 |
+| 应用代码提交到 `agent-ops-control-tower` | 改走 AI Studio GitHub sync | 已删除自建 `src/core/github-sync.js` 与 `POST /api/slice/github/sync-main`，不再配置 `APP_GITHUB_TOKEN` | 通过 AI Studio 内置 GitHub sync 面板推送至 `tianxin1300/agent-ops-control-tower` |
 
 ## 4. 关键运行入口与测试命令
 
-- **启动本地服务**：`node server.js`（默认端口 `3000`）
+- **生产构建 / 启动**：`npm run build` → `npm run start:prod`（产物位于 `dist/`，含 `build-manifest.json`）
+- **启动本地开发服务**：`node server.js`（默认端口 `3000`）
 - **试跑工作台页面**：`/slice`（兼容 `/slice/`、`/slice/index.html`、`/slice.html`）
 - **核心接口**：
-  - `GET /api/slice/status` — 执行器、AI 与 GitHub 配置就绪状态（不含任何凭据）
+  - `GET /api/slice/status` — 返回执行器、AI 与试跑仓库（`github`）状态（不含凭据）
   - `GET /api/slice/runs` / `POST /api/slice/runs` — 运行列表 / 发起新任务
   - `GET /api/slice/runs/:id/events` — 实时 SSE 事件流（终态自动发 `event: done` 并关闭）
   - `POST /api/slice/runs/:id/approve` / `reject` / `cancel` — 人工审批门禁（校验操作指纹与基线防漂移）
-  - `POST /api/slice/runs/:id/github-pr` — 推送 `code/*` 分支开 PR 并核对 SHA（不合并）
-  - `POST /api/slice/github/sync-main` — 显式确认后将当前完整应用代码快进同步到目标仓库 `main`（默认跳过 `.github/workflows/`，仅在令牌含 `workflow` scope 时传 `include_workflows: true`）
+  - `POST /api/slice/runs/:id/github-pr` — 仅向试跑目标仓库（`SLICE_GITHUB_REPO` = `openmanus-v2`）推送 `code/*` 分支开 PR 并核对 SHA（不合并）
 - **回归测试命令**：
   `node --test tests/slice1-local-pipeline.test.cjs tests/local-runtime.test.cjs tests/server-static-cache.test.cjs tests/frontend-polling.test.cjs tests/homepage-devbench.test.cjs tests/workspace-agent-registry-ui.test.cjs tests/workbench-empty-state.test.cjs`
 
 ## 5. 下一步规划（按优先级）
 
-1. 在 `tianxin1300/openmanus-v2` 核对完整应用代码已落地 `main`，决定 PR `#1` 的审阅/处理方式。
-2. 如需把 `.github/workflows/*.yml` 一并同步到 `openmanus-v2`，请在令牌上补充 `workflow` 权限后再执行同步（或按需重建精简 CI）。
-3. 按 P0 → P1 → P2 → P3 顺序逐步把 `src/contracts/interfaces.js` 中的预留接口替换为真实实现，每完成一项独立开 `code/*` 分支走 PR 验收，严禁跳过验证与审批门禁。
+1. 通过 AI Studio 内置 GitHub sync 面板将应用代码同步到 `tianxin1300/agent-ops-control-tower`（`main`）。
+2. `tianxin1300/openmanus-v2` 仅保留作试跑目标仓库（历史误提交 `a8a2eb56445b808a4f657745f65af6c81822fa06` 由仓库所有者按需处理）。
+3. 选择生产宿主（当前推荐 VPS + Docker，见 `docs/DEPLOYMENT.md`），前置反代鉴权与持久化挂载 `.slice-runtime/`、`.slice-workspace/`。
+4. 按 P0 → P1 → P2 → P3 顺序在 `agent-ops-control-tower` 推进真实实现，每步独立开分支走 PR 验收，严禁跳过验证与审批门禁。

@@ -4,15 +4,20 @@
   const STEP_ORDER = ['RECEIVED', 'CONTEXT_BOUND', 'PLANNED', 'EDITING', 'VERIFYING', 'AWAITING_APPROVAL'];
   const $ = (id) => document.getElementById(id);
 
+  const API_BASE = String((window.DEPLOY_CONFIG && window.DEPLOY_CONFIG.API_BASE) || '').replace(/\/+$/, '');
+  const apiUrl = (path) => `${API_BASE}${path}`;
+
   let statusData = null;
   let activeRunId = null;
   let activeRun = null;
   let eventSource = null;
+  let pollTimer = null;
+  let lastPolledSeq = 0;
   let activeFilePath = null;
   let logLines = [];
 
   async function api(url, opts) {
-    const res = await fetch(url, opts);
+    const res = await fetch(apiUrl(url), opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.ok === false) {
       const code = data?.error?.code || `HTTP_${res.status}`;
@@ -39,6 +44,10 @@
     if (eventSource) {
       eventSource.close();
       eventSource = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
     }
   }
 
@@ -140,7 +149,9 @@
     }
 
     $('sl-approval-verify').textContent = verify.command
-      ? `验证：${verify.command} -> exit ${verify.exit_code} (${verify.duration_ms}ms)`
+      ? verify.exit_code != null
+        ? `验证：${verify.command} -> exit ${verify.exit_code}${verify.duration_ms != null ? ` (${verify.duration_ms}ms)` : ''}`
+        : `验证：${verify.command} (${verify.actions_status || verify.executor_kind || 'running'})`
       : '';
     $('sl-approval-fp').textContent = approval.operation_fingerprint || '';
   }
@@ -280,9 +291,15 @@
       return;
     }
     const v = run.verification;
-    $('sl-exec-meta').textContent = v
-      ? `${v.executor_kind} · exit=${v.exit_code} · ${v.duration_ms}ms`
-      : `${run.state} · ${run.verify_command}`;
+    if (!v) {
+      $('sl-exec-meta').textContent = `${run.state} · ${run.verify_command}`;
+      return;
+    }
+    if (v.exit_code != null) {
+      $('sl-exec-meta').textContent = `${v.executor_kind || v.executor} · exit=${v.exit_code}${v.duration_ms != null ? ` · ${v.duration_ms}ms` : ''}`;
+    } else {
+      $('sl-exec-meta').textContent = `${v.executor_kind || v.executor} · ${v.actions_status || 'queued'}`;
+    }
   }
 
   async function refreshStatus() {
@@ -311,7 +328,17 @@
     for (const item of statusData.deferred_interfaces || []) {
       const div = document.createElement('div');
       div.className = 'sl-iface-item';
-      div.innerHTML = `<div class="sl-audit-top"><span>${item.layer}</span><span>${item.status}</span></div><div class="sl-audit-sum sl-mono">${item.name}</div>`;
+      const top = document.createElement('div');
+      top.className = 'sl-audit-top';
+      const layerSpan = document.createElement('span');
+      layerSpan.textContent = item.layer || item.id || '';
+      const statusSpan = document.createElement('span');
+      statusSpan.textContent = item.status || '';
+      top.append(layerSpan, statusSpan);
+      const nameDiv = document.createElement('div');
+      nameDiv.className = 'sl-audit-sum sl-mono';
+      nameDiv.textContent = item.name || '';
+      div.append(top, nameDiv);
       ifaceList.appendChild(div);
     }
   }
@@ -324,7 +351,12 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `sl-file-btn${file.path === activeFilePath ? ' active' : ''}`;
-      btn.innerHTML = `<span>${file.path}</span><span class="sl-count">${file.bytes}B</span>`;
+      const pathSpan = document.createElement('span');
+      pathSpan.textContent = file.path;
+      const bytesSpan = document.createElement('span');
+      bytesSpan.className = 'sl-count';
+      bytesSpan.textContent = `${file.bytes}B`;
+      btn.append(pathSpan, bytesSpan);
       btn.addEventListener('click', () => loadWorkspaceFile(file.path));
       list.appendChild(btn);
     }
@@ -414,7 +446,44 @@
     if (activeRun.error) showError(`[${activeRun.error.code}] ${activeRun.error.message}`);
     await refreshRuns();
 
-    const es = new EventSource(`/api/slice/runs/${encodeURIComponent(runId)}/events`);
+    if (statusData?.transport === 'polling') {
+      lastPolledSeq = 0;
+      const pollOnce = async () => {
+        try {
+          const evResp = await api(`/api/slice/runs/${encodeURIComponent(runId)}/events?after=${lastPolledSeq}&mode=poll`);
+          for (const ev of evResp.events || []) {
+            if (ev.seq > lastPolledSeq) lastPolledSeq = ev.seq;
+            if (ev.type === 'log') appendLog(ev.stream, ev.text, ev.timestamp);
+            if (ev.type === 'state') appendLog('system', `[state] ${ev.from || '-'} -> ${ev.to}${ev.note ? ' · ' + ev.note : ''}`, ev.timestamp);
+          }
+          if (evResp.run) {
+            activeRun = evResp.run;
+            renderStepper(activeRun);
+            renderRunMeta(activeRun);
+            renderGit(activeRun);
+            renderDiffs(activeRun.edits);
+            renderApproval(activeRun);
+            if (activeRun.error) showError(`[${activeRun.error.code}] ${activeRun.error.message}`);
+          }
+          if (evResp.terminal || evResp.state === 'AWAITING_APPROVAL') {
+            closeStream();
+            refreshRuns().catch(() => {});
+            refreshAudit().catch(() => {});
+            if (evResp.state === 'APPROVED') refreshWorkspaceFiles().catch(() => {});
+          }
+        } catch (err) {
+          showError(err.message);
+          closeStream();
+        }
+      };
+      await pollOnce();
+      if (!['AWAITING_APPROVAL', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(activeRun?.state)) {
+        pollTimer = setInterval(pollOnce, 3000);
+      }
+      return;
+    }
+
+    const es = new EventSource(apiUrl(`/api/slice/runs/${encodeURIComponent(runId)}/events`));
     eventSource = es;
 
     es.addEventListener('log', (e) => {
