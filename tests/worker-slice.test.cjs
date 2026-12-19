@@ -322,3 +322,63 @@ test('WORKER-SLICE-06: path traversal and .env paths rejected cleanly', async ()
   }
   assert.equal(normalizeAndValidateRelPath('src/math.js'), 'src/math.js');
 });
+
+test('WORKER-SLICE-07: status and Gemini call unify SLICE_GEMINI_MODEL and default to gemini-3.5-flash-lite', async () => {
+  const { handleSliceWorkerRequest } = await import('../src/worker-slice.js');
+  const kv = new MemoryKV();
+  const { mockFetch, calls } = makeMockFetch({ workflowExists: true, actionsConclusion: 'success' });
+
+  const defaultStatusRes = await handleSliceWorkerRequest(
+    new Request('https://example.workers.dev/api/slice/status'),
+    { KV: kv, GEMINI_API_KEY: 'AIzaTestKeyOnlyForUnitTest0000000' },
+    {}
+  );
+  const defaultStatus = await defaultStatusRes.json();
+  assert.equal(defaultStatus.ai_model, 'gemini-3.5-flash-lite');
+
+  const defaultRunRes = await handleSliceWorkerRequest(
+    new Request('https://example.workers.dev/api/slice/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ instruction: 'add multiply', verify_command: 'node --test' }),
+    }),
+    {
+      KV: kv,
+      GEMINI_API_KEY: 'AIzaTestKeyOnlyForUnitTest0000000',
+      SLICE_GITHUB_TOKEN: 'ghp_dummy_token_000000000000000000',
+      SLICE_GITHUB_REPO: 'tianxin1300/openmanus-v2',
+    },
+    {},
+    { fetchImpl: mockFetch }
+  );
+  assert.equal(defaultRunRes.status, 202);
+  const defaultGeminiCall = calls.find((c) => c.url.startsWith('https://generativelanguage.googleapis.com/'));
+  assert.match(defaultGeminiCall.url, /\/models\/gemini-3\.5-flash-lite:generateContent$/);
+
+  calls.length = 0;
+  const customEnv = {
+    KV: kv,
+    GEMINI_API_KEY: 'AIzaTestKeyOnlyForUnitTest0000000',
+    SLICE_GEMINI_MODEL: 'models/gemini-3.8-flash',
+    SLICE_GITHUB_TOKEN: 'ghp_dummy_token_000000000000000000',
+    SLICE_GITHUB_REPO: 'tianxin1300/openmanus-v2',
+  };
+  const customStatus = await (
+    await handleSliceWorkerRequest(new Request('https://example.workers.dev/api/slice/status'), customEnv, {})
+  ).json();
+  assert.equal(customStatus.ai_model, 'gemini-3.8-flash');
+
+  await handleSliceWorkerRequest(
+    new Request('https://example.workers.dev/api/slice/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ instruction: 'add multiply', verify_command: 'node --test' }),
+    }),
+    customEnv,
+    {},
+    { fetchImpl: mockFetch }
+  );
+  const customGeminiCall = calls.find((c) => c.url.startsWith('https://generativelanguage.googleapis.com/'));
+  assert.match(customGeminiCall.url, /\/models\/gemini-3\.8-flash:generateContent$/);
+});
+

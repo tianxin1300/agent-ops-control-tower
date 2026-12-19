@@ -2,7 +2,12 @@ import { GoogleGenAI } from '@google/genai';
 import { ERROR_CODES, SliceError } from '../contracts/ueap.js';
 import { ALLOWED_VERIFY_COMMANDS, normalizeAndValidateRelPath } from './policy.js';
 
-export const DEFAULT_SLICE_MODEL = process.env.SLICE_GEMINI_MODEL || 'gemini-helium';
+export const DEFAULT_SLICE_MODEL = 'gemini-3.5-flash-lite';
+
+export function getSliceModel() {
+  const raw = String(process.env.SLICE_GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
+  return raw || DEFAULT_SLICE_MODEL;
+}
 
 const EDIT_RESPONSE_SCHEMA = {
   type: 'object',
@@ -111,10 +116,11 @@ export async function generateFileEdits({ instruction, filesMap, taskContext = n
     fileBlocks || '(empty workspace)',
   ].filter(Boolean).join('\n');
 
+  const model = getSliceModel();
   let interaction;
   try {
     interaction = await ai.interactions.create({
-      model: DEFAULT_SLICE_MODEL,
+      model,
       system_instruction: systemInstruction,
       input: prompt,
       store: false,
@@ -196,7 +202,7 @@ export async function generateFileEdits({ instruction, filesMap, taskContext = n
 
   return {
     provider: 'google-gemini',
-    model: DEFAULT_SLICE_MODEL,
+    model,
     summary: String(parsed.summary || '').trim(),
     plan: Array.isArray(parsed.plan) ? parsed.plan.map((s) => String(s)) : [],
     verifyCommand,

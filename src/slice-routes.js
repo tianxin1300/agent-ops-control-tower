@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { DEFERRED_LAYER_INTERFACES } from './contracts/interfaces.js';
 import { ERROR_CODES, SliceError, TERMINAL_STATES } from './contracts/ueap.js';
-import { DEFAULT_SLICE_MODEL, isAiConfigured } from './core/ai-editor.js';
+import { getSliceModel, isAiConfigured } from './core/ai-editor.js';
 import { SlicePipeline, sanitizeRunForClient } from './core/pipeline.js';
 import { ALLOWED_VERIFY_COMMANDS, resolveSafeWorkspacePath } from './core/policy.js';
 import { readWorkspaceMap, resetSandboxWorkspace, TRIAL_INSTRUCTION } from './core/sandbox.js';
@@ -53,7 +53,7 @@ export function createSliceHandler({ rootDir }) {
           ok: true,
           runtime: 'node-local-first',
           ai_configured: isAiConfigured(),
-          ai_model: DEFAULT_SLICE_MODEL,
+          ai_model: getSliceModel(),
           executor_kind: pipeline.executor.kind,
           github: getGithubConfigStatus(),
           allowed_verify_commands: Object.keys(ALLOWED_VERIFY_COMMANDS),

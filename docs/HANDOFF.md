@@ -51,7 +51,8 @@
 | 生产构建与独立启动验证（`dist/` + `Dockerfile`） | DONE（历史本地验证） | `npm run build` 产出 `dist/`（46 文件 / `3.25 MB`）；本地 Node 启动 `339ms` | 部署目标已改为 Cloudflare Pages/Workers，详见 `docs/DEPLOYMENT.md` |
 | `/slice` 改造为 Cloudflare Worker 可运行 | DONE（Worker 已上线，待 Pages 连接） | `https://agent-ops-control-tower.tianxinyuan881.workers.dev/api/slice/status` 返回 `200`（`ai_configured=true`、`kv_configured=true`、`github.configured=true`）；`frontend/deploy-config.js` 已指向该 Worker，`wrangler.toml` 已改名 `agent-ops-control-tower` 并移除旧生产 KV ID | 需将 Pages 部署与本次提交同步，确保前端命中新 `deploy-config.js` |
 | `slice-verify.yml` 写入 `openmanus-v2` 并触发实测 | DONE（已触发运行） | 已写入 `.github/workflows/slice-verify.yml`（commit `57f4605b8008f37461fc8f1c5d3d4acf39a05880`），`workflow_dispatch` 返回 `204`，Actions Run `#50504620508` 已成功启动执行（`in_progress`） | 证明 `SLICE_GITHUB_TOKEN` 权限与远程执行触发链路已打通 |
-| 应用代码提交到 `agent-ops-control-tower` | DONE（随本轮推送） | `tianxin1300/agent-ops-control-tower@main`（含 `deploy-config.js` 指向新 Worker、`wrangler.toml` 独立命名空间与 `1482/1482` 测试通过） | 严禁往 `openmanus-v2` 推送应用代码 |
+| 应用代码提交到 `agent-ops-control-tower` | DONE（已推送） | `tianxin1300/agent-ops-control-tower@main`（`f55cdc3e935062a847916da10366ff2c85765c90` · `deploy-config.js` 指向新 Worker、`wrangler.toml` 独立命名空间与 `1482/1482` 测试通过） | 严禁往 `openmanus-v2` 推送应用代码 |
+| 统一 `SLICE_GEMINI_MODEL` 读取与默认模型 | DONE（随本轮推送） | `src/worker-slice.js`、`src/core/ai-editor.js`、`src/slice-routes.js` 与 `worker.js` 状态和调用统一读 `SLICE_GEMINI_MODEL`，默认改 `gemini-3.5-flash-lite`（`1483/1483` 通过） | 推送 `agent-ops-control-tower@main` 触发自动部署 |
 
 ## 4. 关键运行入口与测试命令
 

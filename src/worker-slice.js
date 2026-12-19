@@ -10,7 +10,12 @@ const GITHUB_API_ORIGIN = 'https://api.github.com';
 const GITHUB_WEB_ORIGIN = 'https://github.com';
 const GEMINI_API_ORIGIN = 'https://generativelanguage.googleapis.com';
 const DEFAULT_VERIFY_WORKFLOW = 'slice-verify.yml';
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+function resolveSliceGeminiModel(env) {
+  const raw = String(env?.SLICE_GEMINI_MODEL ?? '').trim().replace(/^models\//i, '');
+  return raw || DEFAULT_GEMINI_MODEL;
+}
 const MAX_RUN_INDEX = 40;
 const MAX_EVENTS_PER_RUN = 120;
 const MAX_AUDIT_EVENTS = 120;
@@ -584,7 +589,7 @@ async function githubFetch(fetchImpl, token, apiPath, { method = 'GET', body = n
 
 async function callGeminiEditor(env, fetchImpl, { instruction, filesObj, taskContext }) {
   const apiKey = String(env?.GEMINI_API_KEY || '').trim();
-  const model = String(env?.SLICE_GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL;
+  const model = resolveSliceGeminiModel(env);
   if (!apiKey) {
     throw new WorkerSliceError(
       ERROR_CODES.AI_KEY_MISSING,
@@ -664,7 +669,7 @@ async function callGeminiEditor(env, fetchImpl, { instruction, filesObj, taskCon
   if (!res.ok) {
     throw new WorkerSliceError(
       ERROR_CODES.AI_PROVIDER_ERROR,
-      `Gemini REST API failed (HTTP ${res.status}): ${redactText(text.slice(0, 240), apiKey)}`,
+      `Gemini REST API (${model}) failed (HTTP ${res.status}): ${redactText(text.slice(0, 240), apiKey)}`,
       { status: 502 }
     );
   }
@@ -969,7 +974,7 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
           kv_configured: hasKv,
           auth_required: authRequired,
           ai_configured: Boolean(String(env?.GEMINI_API_KEY || '').trim()),
-          ai_model: String(env?.SLICE_GEMINI_MODEL || DEFAULT_GEMINI_MODEL).trim() || DEFAULT_GEMINI_MODEL,
+          ai_model: resolveSliceGeminiModel(env),
           executor_kind: 'github-actions-remote',
           github: ghStatus,
           allowed_verify_commands: [...ALLOWED_VERIFY_COMMANDS],
@@ -1085,6 +1090,7 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
         run.state_history.push({ from: RUN_STATES.RECEIVED, to: RUN_STATES.CONTEXT_BOUND, at: new Date().toISOString(), note: 'Bound KV workspace' });
         pushEvent('state', { from: RUN_STATES.RECEIVED, to: RUN_STATES.CONTEXT_BOUND, note: `Loaded ${Object.keys(filesObj).length} files from KV` });
 
+        run.ai_model = resolveSliceGeminiModel(env);
         const aiResult = await callGeminiEditor(env, fetchImpl, {
           instruction,
           filesObj,

@@ -13380,8 +13380,10 @@ async function slackCallGemini(env, prompt) {
   }
   // 2. 备用直接请求 Gemini 端点
   const fetchImpl = typeof env.fetch === "function" ? env.fetch : globalThis.fetch;
+  const configuredSlackModel = String(env?.SLICE_GEMINI_MODEL || "").trim().replace(/^models\//i, "");
+  const fallbackModels = [...new Set([configuredSlackModel, "gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"].filter(Boolean))];
   for (const key of keys) {
-    for (const model of ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]) {
+    for (const model of fallbackModels) {
       try {
         const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
           method: "POST",

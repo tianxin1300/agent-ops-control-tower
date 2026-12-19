@@ -27,7 +27,7 @@
 | `SLICE_GITHUB_REPO` | Var/Secret | 远程验证必填 | 试跑目标仓库（如 `tianxin1300/openmanus-v2`） |
 | `SLICE_GITHUB_BASE_BRANCH` | Var | 可选 | 默认 `main` |
 | `SLICE_VERIFY_WORKFLOW` | Var | 可选 | 默认 `slice-verify.yml` |
-| `SLICE_GEMINI_MODEL` | Var | 可选 | 默认 `gemini-2.5-flash` |
+| `SLICE_GEMINI_MODEL` | Var | 可选 | 默认 `gemini-3.5-flash-lite` |
 | `SLICE_ACCESS_TOKEN` | Secret | **公网部署强烈建议** | 保护 `/api/slice/*` 全部读写接口（当前无 P0 用户登录） |
 | `SLICE_ALLOWED_ORIGINS` | Var | 可选 | 逗号分隔的允许前端来源（默认放行 `*.pages.dev`、`*.run.app`、`localhost`） |
 
