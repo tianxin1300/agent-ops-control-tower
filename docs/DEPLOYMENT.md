@@ -31,17 +31,17 @@
 | `SLICE_ACCESS_TOKEN` | Secret | **公网部署强烈建议** | 保护 `/api/slice/*` 全部读写接口（当前无 P0 用户登录） |
 | `SLICE_ALLOWED_ORIGINS` | Var | 可选 | 逗号分隔的允许前端来源（默认放行 `*.pages.dev`、`*.run.app`、`localhost`） |
 
-> 绑定要求：`wrangler.toml` 中已有 `KV` 命名空间绑定。
+> 绑定要求：`wrangler.toml` 已移除旧生产 KV ID，仅保留独立 `binding = "KV"`，请在 Cloudflare Dashboard 为 `agent-ops-control-tower` 绑定专属 KV 命名空间（严禁与 `openmanus-gateway` 共用）。
 
 ## 3. 目前跑不通 / 必须人工补齐的部分（如实列出）
 
 1. **Worker 内不能直接跑 `node --test` / `git`**：Cloudflare V8 Isolate 无子进程、无 `git`、无本地盘；必须走 GitHub Actions 远程执行器。
-2. **试跑仓库缺少远程验证 workflow 文件**：`tianxin1300/openmanus-v2` 默认分支上尚无 `.github/workflows/slice-verify.yml`（需你把本仓库 `docs/templates/slice-verify.yml` 复制过去）。在此之前，发起运行会严格失败关闭返回 `503 EXECUTOR_REMOTE_NOT_CONFIGURED`，不会假装通过。
+2. **试跑仓库缺少远程验证 workflow 文件**：`tianxin1300/openmanus-v2` 默认分支上已同步 `.github/workflows/slice-verify.yml`。
 3. **Cloudflare Secrets 与自动部署需在控制台完成**：
    - AI Studio 的 Secrets **不会**自动同步到 Cloudflare Workers，需在 Cloudflare Dashboard 或 `wrangler secret put` 单独写入 `GEMINI_API_KEY`、`SLICE_GITHUB_TOKEN`、`SLICE_GITHUB_REPO`（及建议的 `SLICE_ACCESS_TOKEN`）。
    - Cloudflare Pages（`frontend/`）与 Workers（根 `worker.js`）需在 Cloudflare Dashboard 连接 `tianxin1300/agent-ops-control-tower` 开启 Git 自动部署（仓库现有 `.github/workflows/deploy-project.yml` 只部署 Pages，不包含 `wrangler deploy` 部署 Worker）。
-4. **现有 `KV` 最终一致性与免费写入额度**：Cloudflare KV 免费档每日约 1,000 次写入且跨节点存在约 60 秒最终一致性；当前已将日志按阶段合并写入控制次数，后续高并发建议迁入仓库已声明的 `CODE_RUNNER` Durable Object。
-5. **实时流延迟**：从 Node 本地毫秒级 SSE 改为 3 秒间隔轮询 + GitHub Actions 启动排队（通常 15–90 秒/次），且无法在 Worker 单次请求里实时逐行回传 runner stdout，只能在任务结束后拉取 job/step 摘要。
+4. **现有 `KV` 最终一致性与免费写入额度**：Cloudflare KV 免费档每日账户级合计约 1,000 次写入；当前已将事件内嵌进 `slice:run:*`、状态未变化轮询改为 **0 次写入**、只读接口 0 次写入、登录成功无失败记录时不删 `rl:*`（正常登录 1 次写入），每轮运行至 `AWAITING_APPROVAL`/`FAILED` 仅需 **6–7 次 KV 写入**（开 PR +2、批准 +4），轮询间隔调整为 5 秒。后续高并发建议迁入仓库已声明的 `CODE_RUNNER` Durable Object。
+5. **实时流延迟**：从 Node 本地毫秒级 SSE 改为 5 秒间隔轮询 + GitHub Actions 启动排队（通常 15–90 秒/次），且无法在 Worker 单次请求里实时逐行回传 runner stdout，只能在任务结束后拉取 job/step 摘要。
 6. **无 P0 登录认证**：公网 Worker 若不配 `SLICE_ACCESS_TOKEN`（或前置 Cloudflare Access），任何人拿到 URL 都可触发任务消耗额度和写试跑分支。
 
 ## 4. Cloudflare 自动部署接入步骤

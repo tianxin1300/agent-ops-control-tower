@@ -53,7 +53,8 @@
 | `slice-verify.yml` 写入 `openmanus-v2` 并触发实测 | DONE（已触发运行） | 已写入 `.github/workflows/slice-verify.yml`（commit `57f4605b8008f37461fc8f1c5d3d4acf39a05880`），`workflow_dispatch` 返回 `204`，Actions Run `#50504620508` 已成功启动执行（`in_progress`） | 证明 `SLICE_GITHUB_TOKEN` 权限与远程执行触发链路已打通 |
 | 应用代码提交到 `agent-ops-control-tower` | DONE（已推送） | `tianxin1300/agent-ops-control-tower@main`（`f55cdc3e935062a847916da10366ff2c85765c90` · `deploy-config.js` 指向新 Worker、`wrangler.toml` 独立命名空间与 `1482/1482` 测试通过） | 严禁往 `openmanus-v2` 推送应用代码 |
 | 统一 `SLICE_GEMINI_MODEL` 读取与默认模型 | DONE（已推送） | `tianxin1300/agent-ops-control-tower@main`（`8b311f01001f8b54d8f3621f85d21af7d310bd28` · 默认 `gemini-3.5-flash-lite`） | 状态与调用统一解析 |
-| `task_2c1877aaf70f46a5` 排查、无测试/`DOCS_ONLY` 策略、失败不显待审批与 13 Pro Max 适配 | DONE（随本轮推送） | Actions `#50509374585` `Run allowlisted verification` 因 `v2` 误导历史全量 `npm test`（`ENOENT` relay yaml 与缺 `@google/genai`）失败；已将 `slice-verify.yml` 升级为 `DOCS_ONLY`/定向 `test/`/无代码测试显式处理并同步 `openmanus-v2`，失败态严禁展示待审批，`/slice` 已适配 iPhone 13 Pro Max（安全区/防缩放 16px/44px 触控/底部拇指导航） | 应用代码仅推 `agent-ops-control-tower`；`openmanus-v2` 仅更新 `.github/workflows/slice-verify.yml` |
+| `task_2c1877aaf70f46a5` 排查、无测试/`DOCS_ONLY` 策略、失败不显待审批与 13 Pro Max 适配 | DONE（已推送） | `8475aa0ec758bdfcc191dc1ac672c2d6e359bdbb` · Actions `#50509374585` `Run allowlisted verification` 因 `v2` 误导历史全量 `npm test` 失败；已将 `slice-verify.yml` 升级为 `DOCS_ONLY`/定向 `test/`/无代码测试显式处理，失败态严禁展示待审批，`/slice` 已适配 iPhone 13 Pro Max | 应用代码仅推 `agent-ops-control-tower`；`openmanus-v2` 仅更新 `.github/workflows/slice-verify.yml` |
+| KV 写入额度优化（轮询零写入 + 登录减写） | DONE（本轮） | 状态未变轮询 **0 次 KV 写**（事件内嵌 `slice:run:*`、`actions_run_id` 仅首次落盘 +1、只读接口 0 写、登录无失败记录不删 `rl:*`）；每轮运行至待审批/失败仅 **6–7 次 KV 写**（开 PR +2、批准 +4），轮询间隔改为 5s | `wrangler.toml` 不共用生产 KV；单测 `WORKER-SLICE-09` 覆盖 |
 
 ## 4. 关键运行入口与测试命令
 

@@ -526,7 +526,7 @@
       };
       await pollOnce();
       if (!['AWAITING_APPROVAL', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(activeRun?.state)) {
-        pollTimer = setInterval(pollOnce, 3000);
+        pollTimer = setInterval(pollOnce, 5000);
       }
       return;
     }

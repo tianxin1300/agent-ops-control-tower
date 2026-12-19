@@ -14777,7 +14777,8 @@ async function handle(request, env, ctx) {
       if (pw.length < 6 || pw.length > 128) return json({ ok: false, msg: "密码需为 6-128 位" });
       const ip = request.headers.get("CF-Connecting-IP") || "0", isReg = path === "/api/register";
       const k1 = "login:" + ip + ":" + user, k2 = "loginip:" + ip, k3 = "reg:" + ip;
-      const allowed = isReg ? await rlOk(env, k3, 5) : (await rlOk(env, k1, 8) && await rlOk(env, k2, 40));
+      const rl1Count = isReg ? 0 : Number(await env.KV.get("rl:" + k1) || 0);
+      const allowed = isReg ? await rlOk(env, k3, 5) : (rl1Count < 8 && await rlOk(env, k2, 40));
       if (!allowed) return json({ ok: false, msg: "尝试次数过多，请稍后再试" }, 429);
       const rec = await env.KV.get("user:" + user, "json");
       if (isReg) {
@@ -14788,7 +14789,7 @@ async function handle(request, env, ctx) {
       } else {
         if (!rec) { await rlHit(env, k2, 600); return json({ ok: false, msg: "账号不存在，先注册" }); }
         if (!(await checkPw(pw, rec))) { await rlHit(env, k1, 600); await rlHit(env, k2, 600); return json({ ok: false, msg: "密码错" }); }
-        await env.KV.delete("rl:" + k1);
+        if (rl1Count > 0) await env.KV.delete("rl:" + k1);
         if (!rec.salt) { // 旧账号升级为随机盐
           const salt = rand(16);
           await env.KV.put("user:" + user, JSON.stringify({ salt, hash: await pbkdf2(pw, salt), created: rec.created || Date.now() }));

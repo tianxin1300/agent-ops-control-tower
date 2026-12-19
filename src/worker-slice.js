@@ -459,11 +459,13 @@ async function kvPutJson(kv, key, value, ttlSeconds = 0) {
   await kv.put(key, JSON.stringify(value), opts);
 }
 
-async function loadWorkspaceFiles(kv) {
+async function loadWorkspaceFiles(kv, { seedIfMissing = false } = {}) {
   const saved = await kvGetJson(kv, 'slice:workspace:files', null);
   if (saved && typeof saved === 'object' && Object.keys(saved).length > 0) return saved;
   const fresh = { ...BASELINE_FILES };
-  await kvPutJson(kv, 'slice:workspace:files', fresh);
+  if (seedIfMissing) {
+    await kvPutJson(kv, 'slice:workspace:files', fresh);
+  }
   return fresh;
 }
 
@@ -490,12 +492,17 @@ async function appendAudit(kv, payload) {
   return record;
 }
 
-async function saveRun(kv, run, events) {
-  await kvPutJson(kv, `slice:run:${run.id}`, run, KV_RUN_TTL_SECONDS);
-  if (Array.isArray(events)) {
-    await kvPutJson(kv, `slice:events:${run.id}`, events.slice(-MAX_EVENTS_PER_RUN), KV_RUN_TTL_SECONDS);
-  }
+async function saveRun(kv, run, events, { updateIndex = true } = {}) {
+  const persistedRun = Array.isArray(events)
+    ? { ...run, _events: events.slice(-MAX_EVENTS_PER_RUN) }
+    : run;
+  await kvPutJson(kv, `slice:run:${run.id}`, persistedRun, KV_RUN_TTL_SECONDS);
+  if (!updateIndex) return;
   const index = (await kvGetJson(kv, 'slice:index', [])) || [];
+  const existingEntry = index.find((item) => item.id === run.id);
+  if (existingEntry && existingEntry.state === run.state) {
+    return;
+  }
   const summary = {
     id: run.id,
     task_id: run.task_id,
@@ -828,8 +835,10 @@ async function syncRemoteVerificationStatus(fetchImpl, kv, env, run, events) {
     events.push({ seq, type, timestamp: new Date().toISOString(), ...extra });
   };
 
-  run.verification = {
-    ...(run.verification || {}),
+  const prevVerification = run.verification || {};
+  const prevRunId = prevVerification.actions_run_id || null;
+  const nextVerification = {
+    ...prevVerification,
     executor: 'github-actions-remote',
     executor_kind: 'github-actions-remote',
     command: run.verify_command,
@@ -838,12 +847,19 @@ async function syncRemoteVerificationStatus(fetchImpl, kv, env, run, events) {
     actions_status: matched.status,
     actions_conclusion: matched.conclusion || null,
   };
-  run.updated_at = new Date().toISOString();
 
   if (matched.status !== 'completed') {
-    await saveRun(kv, run, events);
-    return { run, events, updated: true };
+    const liveRun = { ...run, verification: nextVerification };
+    if (prevRunId !== matched.id) {
+      liveRun.updated_at = new Date().toISOString();
+      await saveRun(kv, liveRun, events, { updateIndex: false });
+      return { run: liveRun, events, updated: true };
+    }
+    return { run: liveRun, events, updated: false };
   }
+
+  run.verification = nextVerification;
+  run.updated_at = new Date().toISOString();
 
   let jobSummaryLines = [];
   const failedSteps = [];
@@ -1072,7 +1088,7 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
       const runs = [];
       for (const item of index.slice(0, 20)) {
         const r = await kvGetJson(kv, `slice:run:${item.id}`, null);
-        if (r) runs.push(r);
+        if (r) runs.push(sanitizeRun(r));
       }
       return jsonResponse({ ok: true, runs }, 200, cors);
     }
@@ -1255,7 +1271,9 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
       }
       let run = await kvGetJson(kv, `slice:run:${rawRunId}`, null);
       if (!run) throw new WorkerSliceError(ERROR_CODES.RUN_NOT_FOUND, `Run not found: ${rawRunId}`, { status: 404 });
-      let events = (await kvGetJson(kv, `slice:events:${rawRunId}`, [])) || [];
+      let events = Array.isArray(run._events)
+        ? run._events
+        : (await kvGetJson(kv, `slice:events:${rawRunId}`, [])) || [];
 
       if ((!action && method === 'GET') || (action === 'sync-verify' && method === 'POST')) {
         if (run.state === RUN_STATES.VERIFYING) {
@@ -1428,7 +1446,7 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
 
 function sanitizeRun(run) {
   if (!run) return null;
-  const { staged_files: _staged, ...publicRun } = run;
+  const { staged_files: _staged, _events: _ev, ...publicRun } = run;
   const edits = Array.isArray(publicRun.edits)
     ? publicRun.edits
     : (publicRun.diffs || []).map((d) => ({
