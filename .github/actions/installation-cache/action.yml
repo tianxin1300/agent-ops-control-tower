@@ -1,0 +1,91 @@
+name: Restore prepared installation environment
+description: Restore versioned Node/Playwright caches without installing dependencies.
+inputs:
+  wrangler:
+    description: Require prepared Wrangler CLI for Pages/Worker deployment
+    required: false
+    default: "true"
+  playwright:
+    description: Require Playwright package and browser cache
+    required: false
+    default: "false"
+  container_runtime:
+    description: Use the fixed Playwright container's node cache and built-in browsers
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Setup Node 22
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Verify Node 22
+      shell: bash
+      run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(78);"
+    - name: Restore prepared Node tooling
+      id: node-cache
+      uses: actions/cache@v4
+      with:
+        path: node_modules
+        key: installation-node22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-playwright-1.56.1-${{ inputs.container_runtime == 'true' && 'wrangler-4.135.0-container-v1' || 'wrangler-4.169.1-tooling-v2-host-v1' }}
+    - name: Require prepared Node tooling
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [ "${{ inputs.wrangler }}" = "true" ] && [ ! -x ./node_modules/.bin/wrangler ]; then
+          echo "::error::ENVIRONMENT_BLOCKED: prepared Wrangler cache is missing; no installation was attempted. Run the separately authorized installation-environment-prepare workflow first."
+          exit 78
+        fi
+        if [ "${{ inputs.playwright }}" = "true" ] && [ ! -x ./node_modules/.bin/playwright ]; then
+          echo "::error::ENVIRONMENT_BLOCKED: prepared Playwright package is missing; no installation was attempted."
+          exit 78
+        fi
+    - name: Restore prepared Playwright browser cache on host runners
+      if: inputs.playwright == 'true' && inputs.container_runtime != 'true'
+      id: browser-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/ms-playwright
+        key: installation-playwright-${{ runner.os }}-${{ runner.arch }}-1.56.1-chromium-webkit-host-v1
+    - name: Require prepared browsers and runner libraries
+      if: inputs.playwright == 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        browser_root="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+        if [ ! -d "$browser_root" ]; then
+          echo "::error::ENVIRONMENT_BLOCKED: prepared Playwright browser root is missing at $browser_root; no installation was attempted."
+          exit 78
+        fi
+        node - <<'NODE'
+        const fs = require('node:fs');
+        const { chromium, webkit } = require('@playwright/test');
+        for (const browser of [chromium, webkit]) {
+          if (!fs.existsSync(browser.executablePath())) {
+            console.error(`ENVIRONMENT_BLOCKED: prepared Playwright browser executable is missing at ${browser.executablePath()}; no installation was attempted.`);
+            process.exit(78);
+          }
+        }
+        NODE
+        missing=0
+        library_paths=()
+        while IFS= read -r library_dir; do
+          [ -n "$library_dir" ] || continue
+          library_paths+=("$library_dir")
+        done < <(find "$browser_root" -type d \( \
+          -path '*/minibrowser-gtk' -o -path '*/minibrowser-gtk/bin' -o \
+          -path '*/minibrowser-gtk/lib' -o -path '*/minibrowser-gtk/sys/lib' -o \
+          -path '*/minibrowser-wpe' -o -path '*/minibrowser-wpe/bin' -o \
+          -path '*/minibrowser-wpe/lib' -o -path '*/minibrowser-wpe/sys/lib' \
+        \) -print)
+        browser_ld_library_path="$(IFS=:; echo "${library_paths[*]}")"
+        while IFS= read -r executable; do
+          [ -n "$executable" ] || continue
+          libs="$(LD_LIBRARY_PATH="$browser_ld_library_path${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$executable" 2>/dev/null | awk '/not found/ {print $1}')" || true
+          if [ -n "$libs" ]; then
+            echo "::error::ENVIRONMENT_BLOCKED: runner image lacks browser libraries for $executable: $libs"
+            missing=1
+          fi
+        done < <(find "$browser_root" -type f \( -name chrome -o -name MiniBrowser \))
+        [ "$missing" -eq 0 ] || exit 78

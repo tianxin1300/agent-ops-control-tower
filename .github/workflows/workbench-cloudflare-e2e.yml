@@ -1,0 +1,398 @@
+name: workbench-cloudflare-e2e
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: workbench-cloudflare-e2e-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installation-freeze-status:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report frozen installation state
+        shell: bash
+        run: |
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE"
+          echo "Dependency installation and install-dependent verification are intentionally disabled."
+          echo "No package, browser, or system dependency installation was attempted."
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE" >> "$GITHUB_STEP_SUMMARY"
+  cloudflare-runtime:
+    if: ${{ (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && !startsWith(github.head_ref, 'e2e/workbench-'))) && vars.GLOBAL_INSTALLATION_FREEZE == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout PR branch
+        uses: actions/checkout@v4
+
+      - name: Validate runtime E2E scripts
+        run: |
+          node --check tests/workbench-cloudflare-e2e-worker.mjs
+          node --check tests/workbench-cloudflare-e2e-cleanup-worker.mjs
+          node --check tests/workbench-live-unique-cases.mjs
+          node --check tests/workbench-cloudflare-e2e.mjs
+
+      - name: Provision isolated Cloudflare Worker and KV
+        id: provision
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+          KV_TITLE: ${{ format('openmanus-wb-e2e-{0}-{1}', github.run_id, github.run_attempt) }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN repository secret"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID repository secret"; exit 1; }
+
+          WORKER_NAME="openmanus-wb-e2e-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          KV_TITLE="$WORKER_NAME"
+          KV_RESPONSE="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "$(python3 -c 'import json,os; print(json.dumps({"title":os.environ["KV_TITLE"]}))')")"
+          KV_NAMESPACE_ID="$(printf '%s' "$KV_RESPONSE" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d.get("errors"); print(d["result"]["id"])')"
+          WORKER_TEST_TOKEN="$(openssl rand -hex 32)"
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          export SECRET_CANARY
+          # Reuse the unique canary as the isolated Workbench auth secret so the real credential is scanned.
+          WORKBENCH_E2E_SECRET="$SECRET_CANARY"
+          # Register both generated credentials with the runner before they can
+          # enter GITHUB_ENV, process environments, or any tool output.
+          echo "::add-mask::$WORKER_TEST_TOKEN"
+          echo "::add-mask::$WORKBENCH_E2E_SECRET"
+          export WORKER_TEST_TOKEN
+          echo "SECRET_CANARY=$SECRET_CANARY" >> "$GITHUB_ENV"
+          echo "WORKER_NAME=$WORKER_NAME" >> "$GITHUB_ENV"
+          echo "KV_NAMESPACE_ID=$KV_NAMESPACE_ID" >> "$GITHUB_ENV"
+          echo "WORKER_TEST_TOKEN=$WORKER_TEST_TOKEN" >> "$GITHUB_ENV"
+          echo "WORKBENCH_E2E_SECRET=$WORKBENCH_E2E_SECRET" >> "$GITHUB_ENV"
+          echo "DO_PROVISIONED=false" >> "$GITHUB_ENV"
+
+          cat > wrangler.e2e.toml <<EOF
+          name = "$WORKER_NAME"
+          main = "tests/workbench-cloudflare-e2e-worker.mjs"
+          compatibility_date = "2025-01-01"
+          workers_dev = true
+
+          [vars]
+          CODE_OWNER = "workbench-e2e"
+          CODE_REPOS = "$GITHUB_REPOSITORY"
+
+          [[kv_namespaces]]
+          binding = "KV"
+          id = "$KV_NAMESPACE_ID"
+
+          [[durable_objects.bindings]]
+          name = "CODE_CLAIMS"
+          class_name = "CodeClaimDO"
+
+          [[migrations]]
+          tag = "workbench-e2e-v1"
+          new_sqlite_classes = ["CodeClaimDO"]
+          EOF
+
+          KV_VALUE_URL="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$KV_NAMESPACE_ID/values/$(python3 -c 'import os,urllib.parse; print(urllib.parse.quote("token:"+os.environ["WORKER_TEST_TOKEN"], safe=""))')"
+          KV_WRITE_STATUS=""
+          for attempt in {1..30}; do
+            KV_WRITE_STATUS="$(curl -sS -o /tmp/workbench-e2e-kv-put.json -w '%{http_code}' -X PUT "$KV_VALUE_URL" \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              -H "Content-Type: text/plain" \
+              --data-binary "workbench-e2e")"
+            if [[ "$KV_WRITE_STATUS" =~ ^2[0-9][0-9]$ ]]; then
+              break
+            fi
+            if [ "$KV_WRITE_STATUS" != "404" ] || [ "$attempt" = "30" ]; then
+              echo "::error::Writing the isolated E2E KV probe failed (HTTP $KV_WRITE_STATUS)."
+              cat /tmp/workbench-e2e-kv-put.json
+              exit 1
+            fi
+            echo "KV namespace is not visible yet (HTTP 404); retry $attempt/30."
+            sleep 2
+          done
+          test "$KV_WRITE_STATUS" != "404"
+
+          set +e
+          ./node_modules/.bin/wrangler deploy --config wrangler.e2e.toml > /tmp/wrangler-e2e-deploy.log 2>&1
+          DEPLOY_STATUS=$?
+          set -e
+          if [ "$DEPLOY_STATUS" -eq 0 ]; then echo "DO_PROVISIONED=true" >> "$GITHUB_ENV"; fi
+          if ! node scripts/secret-canary-scan.mjs --paths /tmp/wrangler-e2e-deploy.log; then
+            echo "::error::Initial Worker deploy output failed secret-canary inspection; captured output was withheld."
+            exit 1
+          fi
+          cat /tmp/wrangler-e2e-deploy.log
+          if [ "$DEPLOY_STATUS" -ne 0 ]; then exit "$DEPLOY_STATUS"; fi
+          put_secret() {
+            local config="$1" key="$2" value="$3"
+            local log_file="/tmp/wrangler-secret-${key}.log" status=1
+            for attempt in {1..30}; do
+              set +e
+              printf '%s' "$value" | ./node_modules/.bin/wrangler secret put "$key" --config "$config" > "$log_file" 2>&1
+              status=$?
+              set -e
+              if ! node scripts/secret-canary-scan.mjs --paths "$log_file"; then
+                echo "::error::Wrangler secret output failed canary inspection; captured output was withheld."
+                return 1
+              fi
+              if [ "$status" = "0" ]; then
+                cat "$log_file"
+                return 0
+              fi
+              if ! grep -Eq '10007|This Worker does not exist on your account' "$log_file"; then
+                cat "$log_file"
+                return "$status"
+              fi
+              echo "Cloudflare has not registered the Worker for secret upload yet (10007); retry $attempt/30."
+              sleep 2
+            done
+            cat "$log_file"
+            echo "::error::Worker secret endpoint did not become available after 30 attempts."
+            return 1
+          }
+          put_secret wrangler.e2e.toml GH_PAT "$GITHUB_TOKEN"
+          put_secret wrangler.e2e.toml WORKBENCH_E2E_SECRET "$WORKBENCH_E2E_SECRET"
+          sleep 2
+          WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/wrangler-e2e-deploy.log | tail -n 1)"
+          test -n "$WORKER_URL" || { echo "::error::Could not determine isolated workers.dev URL"; exit 1; }
+          echo "WORKER_URL=$WORKER_URL" >> "$GITHUB_ENV"
+          echo "Isolated Worker deployed: $WORKER_URL"
+
+      - name: Prove canary leak rejection before output publication
+        id: canary-failure-probe
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          PROBE_DIR="$RUNNER_TEMP/secret-canary-failure-probe"
+          mkdir -p "$PROBE_DIR"
+          printf '%s' "$SECRET_CANARY" > "$PROBE_DIR/intentional-leak.fixture"
+          set +e
+          node scripts/secret-canary-scan.mjs --paths "$PROBE_DIR" > /tmp/secret-canary-probe.log 2>&1
+          SCAN_STATUS=$?
+          set -e
+          if [ "$SCAN_STATUS" -ne 1 ]; then
+            echo "::error::Canary scanner did not reject the intentional leak with exit 1."
+            exit 2
+          fi
+          echo "blocked=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Canary scanner correctly blocked the intentional leak; fixture contents were withheld."
+          # Deliberately fail this step so the always-run cleanup path is exercised.
+          exit 1
+
+      - name: Run real Cloudflare Worker route, KV, and Durable Object E2E
+        env:
+          WORKER_URL: ${{ env.WORKER_URL }}
+          WORKER_TEST_TOKEN: ${{ env.WORKER_TEST_TOKEN }}
+          WORKBENCH_E2E_SECRET: ${{ env.WORKBENCH_E2E_SECRET }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          E2E_REF_MANIFEST: ${{ runner.temp }}/workbench-e2e-refs-${{ github.run_id }}-${{ github.run_attempt }}.tsv
+        shell: bash
+        run: |
+          set -euo pipefail
+          E2E_OUTPUT=/tmp/secret-canary-e2e-output.log
+          set +e
+          node tests/workbench-cloudflare-e2e.mjs > "$E2E_OUTPUT" 2>&1
+          E2E_STATUS=$?
+          set -e
+          if ! node scripts/secret-canary-scan.mjs --paths "$E2E_OUTPUT"; then
+            echo "::error::E2E output failed secret-canary inspection; captured output was withheld."
+            exit 1
+          fi
+          cat "$E2E_OUTPUT"
+          exit "$E2E_STATUS"
+
+      - name: Reclaim exact run-owned GitHub test refs after interruption
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          E2E_REF_MANIFEST: ${{ runner.temp }}/workbench-e2e-refs-${{ github.run_id }}-${{ github.run_attempt }}.tsv
+        with:
+          script: |
+            const fs = require('node:fs');
+            const manifest = process.env.E2E_REF_MANIFEST;
+            if (!fs.existsSync(manifest)) {
+              core.info('No runtime E2E refs were recorded for this run.');
+              return;
+            }
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repository = `${owner}/${repo}`;
+            const runKey = `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+            const markerPath = `e2e-workbench-${runKey}.owner`;
+            const markerContent = `workbench-e2e-owner:${repository}:${runKey}\n`;
+            const refs = new Map();
+            for (const line of fs.readFileSync(manifest, 'utf8').split(/\r?\n/)) {
+              if (!line) continue;
+              const [branch, sha, recordedRun, workflowPath, baseRef, baseSha, purpose, consumer, ...extra] = line.split('\t');
+              if (
+                extra.length ||
+                !/^[0-9a-f]{40}$/i.test(sha || '') ||
+                !/^[0-9a-f]{40}$/i.test(baseSha || '') ||
+                recordedRun !== runKey ||
+                workflowPath !== '.github/workflows/workbench-cloudflare-e2e.yml' ||
+                !baseRef ||
+                purpose !== 'isolated Workbench runtime E2E' ||
+                consumer !== 'GitHub API/Worker lifecycle test'
+              ) {
+                throw new Error('Malformed runtime E2E ref ownership record.');
+              }
+              refs.set(branch, { sha, baseRef, baseSha });
+            }
+
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            const failures = [];
+            for (const [branch, record] of refs) {
+              if (
+                branch !== `e2e-workbench-runtime-${runKey}` &&
+                !/^code\/[A-Za-z0-9._/-]+$/.test(branch)
+              ) {
+                failures.push(`${branch}: ref name is outside the runtime E2E namespace`);
+                continue;
+              }
+              if (openPRs.some(pr =>
+                (pr.head.repo?.full_name === repository && pr.head.ref === branch) ||
+                (pr.base.repo?.full_name === repository && pr.base.ref === branch)
+              )) {
+                failures.push(`${branch}: referenced by an open PR; retained`);
+                continue;
+              }
+
+              try {
+                const latest = await github.rest.repos.getBranch({ owner, repo, branch });
+                if (latest.data.commit.sha !== record.sha || latest.data.protected) {
+                  failures.push(`${branch}: tip changed or branch is protected; retained`);
+                  continue;
+                }
+                const ancestry = await github.rest.repos.compareCommits({
+                  owner, repo, base: record.baseSha, head: latest.data.commit.sha
+                });
+                if (!['ahead', 'identical'].includes(ancestry.data.status)) {
+                  failures.push(`${branch}: no longer descends from recorded base ${record.baseRef}@${record.baseSha}; retained`);
+                  continue;
+                }
+                const marker = await github.rest.repos.getContent({
+                  owner, repo, path: markerPath, ref: branch
+                });
+                const markerValue = marker.data.encoding === 'base64'
+                  ? Buffer.from(marker.data.content, 'base64').toString('utf8')
+                  : '';
+                if (markerValue !== markerContent) {
+                  failures.push(`${branch}: exact run ownership marker is absent; retained`);
+                  continue;
+                }
+                await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+                core.info(`Deleted run-owned runtime E2E ref ${branch} at exact SHA ${record.sha}; owner run ${runKey}, base ${record.baseRef}@${record.baseSha}.`);
+              } catch (error) {
+                if (error.status === 404) {
+                  core.info(`${branch} was already removed by the test's finally cleanup.`);
+                } else {
+                  failures.push(`${branch}: ${error.message}`);
+                }
+              }
+            }
+            if (failures.length) {
+              for (const failure of failures) core.error(failure);
+              core.setFailed(`${failures.length} runtime E2E ref(s) could not be safely reclaimed.`);
+            }
+
+      - name: Clean isolated Worker, Durable Objects, and KV
+        id: cleanup
+        if: always()
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/secret-canary-failure-probe"
+          if [ -z "${WORKER_NAME:-}" ]; then
+            echo "No temporary Cloudflare resources were created."
+            exit 0
+          fi
+
+          CLEANUP_FAILED=0
+          CLEANUP_OUTPUT_UNSAFE=0
+          if [ "${DO_PROVISIONED:-false}" = "true" ]; then
+            cat > wrangler.e2e-cleanup.toml <<EOF
+          name = "$WORKER_NAME"
+          main = "tests/workbench-cloudflare-e2e-cleanup-worker.mjs"
+          compatibility_date = "2025-01-01"
+          workers_dev = true
+
+          [[migrations]]
+          tag = "workbench-e2e-v1"
+          new_sqlite_classes = ["CodeClaimDO"]
+
+          [[migrations]]
+          tag = "workbench-e2e-cleanup-v2"
+          deleted_classes = ["CodeClaimDO"]
+          EOF
+            set +e
+            ./node_modules/.bin/wrangler deploy --config wrangler.e2e-cleanup.toml > /tmp/wrangler-e2e-cleanup.log 2>&1
+            CLEANUP_DEPLOY_STATUS=$?
+            set -e
+            if ! node scripts/secret-canary-scan.mjs --paths /tmp/wrangler-e2e-cleanup.log; then
+              echo "::error::Cleanup deploy output failed secret-canary inspection; captured output was withheld."
+              CLEANUP_OUTPUT_UNSAFE=1
+            else
+              cat /tmp/wrangler-e2e-cleanup.log
+            fi
+            if [ "$CLEANUP_DEPLOY_STATUS" -ne 0 ]; then
+              echo "::error::Durable Object namespace cleanup migration failed; preserving the Worker for safe manual cleanup."
+              CLEANUP_FAILED=1
+            fi
+          fi
+
+          if [ "$CLEANUP_FAILED" = "0" ]; then
+            SCRIPT_STATUS="$(curl -sS -o /tmp/e2e-worker-check.json -w '%{http_code}' "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")"
+            if [ "$SCRIPT_STATUS" = "200" ]; then
+              curl -fsS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
+                -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+                python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d.get("errors")'
+            elif [ "$SCRIPT_STATUS" != "404" ]; then
+              echo "::error::Could not verify temporary Worker before deletion (HTTP $SCRIPT_STATUS)"
+              CLEANUP_FAILED=1
+            fi
+          fi
+
+          if [ -n "${KV_NAMESPACE_ID:-}" ]; then
+            curl -fsS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces/$KV_NAMESPACE_ID" \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+              python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d.get("errors")'
+          fi
+          rm -f wrangler.e2e.toml wrangler.e2e-cleanup.toml
+          if [ "$CLEANUP_OUTPUT_UNSAFE" != "0" ]; then CLEANUP_FAILED=1; fi
+          if [ "$CLEANUP_FAILED" != "0" ]; then exit 1; fi
+          echo "PASS: isolated Worker, Durable Object classes, and KV namespace cleanup completed."
+
+      - name: Verify canary rejection and cleanup after the intentional failure
+        if: always()
+        shell: bash
+        env:
+          CANARY_BLOCKED: ${{ steps.canary-failure-probe.outputs.blocked }}
+          CANARY_PROBE_OUTCOME: ${{ steps.canary-failure-probe.outcome }}
+          CLEANUP_OUTCOME: ${{ steps.cleanup.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "${CANARY_PROBE_OUTCOME:-skipped}" = "skipped" ]; then
+            echo "Canary probe was not reached because provisioning failed; the provisioning failure remains authoritative."
+            exit 0
+          fi
+          test "$CANARY_BLOCKED" = "true"
+          test "$CANARY_PROBE_OUTCOME" = "failure"
+          test "$CLEANUP_OUTCOME" = "success"
+          test ! -e "$RUNNER_TEMP/secret-canary-failure-probe"
+          echo "PASS: canary leak was blocked, cleanup ran after the intentional failed step, and fixture was removed."

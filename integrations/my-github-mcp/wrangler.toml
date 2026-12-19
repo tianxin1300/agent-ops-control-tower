@@ -1,0 +1,28 @@
+# Dedicated Workers Builds entry for the production my-github-mcp script.
+# Workers Builds must use this directory as root_directory; do not use the Gateway
+# root wrangler.toml, whose script name and entrypoint are intentionally different.
+name = "my-github-mcp"
+main = "worker.js"
+compatibility_date = "2026-11-23"
+keep_vars = true
+
+# Production has exactly one runtime binding: MCP_DISPATCH_TOKEN (secret_text).
+# Wrangler does not declare or store secret values in this file. The existing
+# Cloudflare secret binding is provisioned out-of-band and must never be copied
+# into [vars] or committed here.
+
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+persist = true
+head_sampling_rate = 1.0
+
+[observability.traces]
+enabled = false
+persist = true
+head_sampling_rate = 1.0

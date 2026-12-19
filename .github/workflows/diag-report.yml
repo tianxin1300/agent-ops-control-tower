@@ -1,0 +1,42 @@
+name: diag-report
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - deploy-project
+      - deploy-worker
+    types:
+      - completed
+
+permissions:
+  contents: write
+
+concurrency:
+  group: diag-report-main
+  cancel-in-progress: true
+
+jobs:
+  report:
+    if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success' && vars.GLOBAL_INSTALLATION_FREEZE == 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Run diagnostic and refresh report
+        run: python3 diag_v110.py
+
+      - name: Report summary
+        if: always()
+        run: |
+          {
+            echo "## Diagnostic report refresh"
+            echo "- Trigger: ${{ github.event_name }}"
+            echo "- Result: ${{ job.status }}"
+            echo "- Report: diag/report.txt"
+          } >> "$GITHUB_STEP_SUMMARY"

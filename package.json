@@ -1,0 +1,16 @@
+{
+  "name": "openmanus-gateway",
+  "private": true,
+  "version": "1.1.0",
+  "scripts": {
+    "dev": "node --watch server.js",
+    "start": "node server.js",
+    "test": "node --test tests/*.test.cjs",
+    "lint": "node --check server.js && node --check worker.js && node --check github-app.js",
+    "build": "npm run lint && node --check frontend/gateway-client.js && node --check frontend/workspace-home.js && node --check frontend/studio.js"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  }
+}

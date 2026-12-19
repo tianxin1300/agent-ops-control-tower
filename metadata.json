@@ -1,0 +1,8 @@
+{
+  "name": "openmanus-gateway",
+  "product": "聚合体",
+  "runtime": "nodejs",
+  "node": ">=22",
+  "local": { "host": "127.0.0.1", "port": 3000, "health": "/healthz" },
+  "entrypoints": { "server": "server.js", "worker": "worker.js", "frontend": "frontend/index.html" }
+}

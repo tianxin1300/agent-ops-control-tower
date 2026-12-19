@@ -1,0 +1,185 @@
+name: deploy-branch-preview
+run-name: branch preview · ${{ github.event.inputs.ref || github.ref_name }} · ${{ github.event.inputs.request_id || 'manual' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Temporary branch preview request id"
+        required: false
+        type: string
+      ref:
+        description: "Git ref to check out (main is supported)"
+        required: true
+        type: string
+      preview_branch:
+        description: "Cloudflare Pages preview alias; must start with preview- and is not a Git branch"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DEPLOY_REF: main
+  DEPLOY_BRANCH: ${{ github.event.inputs.preview_branch || 'preview-manual' }}
+  DEPLOY_REQUEST_ID: ${{ github.event.inputs.request_id || 'manual' }}
+
+jobs:
+  installation-freeze-status:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report frozen installation state
+        shell: bash
+        run: |
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE"
+          echo "Dependency installation and install-dependent verification are intentionally disabled."
+          echo "No package, browser, or system dependency installation was attempted."
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE" >> "$GITHUB_STEP_SUMMARY"
+  preview:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE == 'false' }}
+    name: verify, build and deploy branch preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - name: Validate deployment inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re
+          ref = os.environ["DEPLOY_REF"]
+          request_id = os.environ["DEPLOY_REQUEST_ID"]
+          preview_branch = os.environ["DEPLOY_BRANCH"]
+          if not 1 <= len(ref) <= 120 or ref != ref.strip() or any(c in ref for c in ["\r", "\n", '"', "'", ";", "]", "\\", "$", "(", "&"]):
+              raise SystemExit("Invalid ref")
+          if not re.fullmatch(r"(?:[0-9a-fA-F]{7,64}|[A-Za-z0-9._/-]+)", ref) or any(p in ("", ".", "..") for p in ref.split("/")):
+              raise SystemExit("Ref must be a branch name or commit SHA")
+          if len(request_id) > 160 or "\r" in request_id or "\n" in request_id:
+              raise SystemExit("Invalid request id")
+          if not re.fullmatch(r"preview-[a-z0-9-]{1,32}", preview_branch):
+              raise SystemExit("Preview branch alias must be a non-production preview-* name")
+          PY
+      - name: Checkout latest main source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Restore prepared Node tooling without WebKit host checks
+        uses: ./.github/actions/installation-cache
+        with:
+          playwright: "false"
+      - name: Restore prepared Chromium browser cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: installation-playwright-${{ runner.os }}-${{ runner.arch }}-1.56.1-chromium-webkit-host-v1
+      - name: Require prepared Chromium and runner libraries
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const { chromium } = require('@playwright/test');
+          const executable = chromium.executablePath();
+          if (!fs.existsSync(executable)) {
+            console.error(`ENVIRONMENT_BLOCKED: prepared Chromium executable is missing at ${executable}; no installation was attempted.`);
+            process.exit(78);
+          }
+          console.log(`Prepared Chromium executable: ${executable}`);
+          NODE
+          chromium_executable="$(node -p 'require("@playwright/test").chromium.executablePath()')"
+          missing="$(ldd "$chromium_executable" 2>/dev/null | awk '/not found/ {print $1}')"
+          if [ -n "$missing" ]; then
+            echo "::error::ENVIRONMENT_BLOCKED: runner image lacks Chromium libraries: $missing"
+            exit 78
+          fi
+      - name: Create masked output-scan canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          echo "SECRET_CANARY=$SECRET_CANARY" >> "$GITHUB_ENV"
+      - name: Deploy temporary Pages preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          $GITHUB_WORKSPACE/node_modules/.bin/wrangler pages deploy . --project-name zhineng --branch "$DEPLOY_BRANCH" --commit-dirty=true > /tmp/branch-preview-deploy.log 2>&1
+          DEPLOY_STATUS=$?
+          set -e
+          if ! node ../scripts/secret-canary-scan.mjs --paths /tmp/branch-preview-deploy.log; then
+            echo "::error::Branch Preview deploy output failed secret-canary inspection; captured output was withheld."
+            exit 1
+          fi
+          cat /tmp/branch-preview-deploy.log
+          if [ "$DEPLOY_STATUS" -ne 0 ]; then exit "$DEPLOY_STATUS"; fi
+          DEPLOYMENT_URL="$(sed -nE 's/^.*Take a peek over at (https:\/\/[^[:space:]]+\.pages\.dev).*$/\1/p' /tmp/branch-preview-deploy.log | tail -n 1)"
+          BRANCH_ALIAS_URL="$(sed -nE 's/^.*Deployment alias URL: (https:\/\/[^[:space:]]+\.pages\.dev).*$/\1/p' /tmp/branch-preview-deploy.log | tail -n 1)"
+          if [ -z "$DEPLOYMENT_URL" ]; then
+            echo "Wrangler did not report a unique deployment URL." >&2
+            exit 1
+          fi
+          # Verify the immutable deployment URL; keep the bounded branch alias
+          # visible for Workbench diagnostics because Cloudflare may briefly
+          # return Deployment Not Found from a freshly assigned alias.
+          PREVIEW_URL="$DEPLOYMENT_URL"
+          echo "DEPLOYMENT_URL=$DEPLOYMENT_URL" >> "$GITHUB_ENV"
+          echo "PREVIEW_URL=$PREVIEW_URL" >> "$GITHUB_ENV"
+          echo "Wrangler deployment URL: $DEPLOYMENT_URL"
+          echo "Preview URL used for verification: $PREVIEW_URL"
+          echo "Branch alias (diagnostic only): ${BRANCH_ALIAS_URL:-not-reported}"
+      - name: Verify preview HTTP 200 with curl
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            HTTP_CODE="$(curl -s -o /dev/null -w "%{http_code}" "$PREVIEW_URL")"
+            echo "Preview HTTP status (attempt $attempt): $HTTP_CODE"
+            if [ "$HTTP_CODE" = "200" ]; then
+              echo "PASS: preview returned HTTP 200."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "FAIL: preview did not return HTTP 200: $PREVIEW_URL" >&2
+          exit 1
+      - name: Verify preview opens with Playwright readiness probe
+        env:
+          PREVIEW_URL: ${{ env.PREVIEW_URL }}
+        run: |
+          node <<'NODE'
+          const { chromium } = require('playwright');
+          (async () => {
+            const { waitForPagesPreview } = await import('./scripts/pages-preview-readiness.mjs');
+            const browser = await chromium.launch({ headless: true });
+            try {
+              const page = await browser.newPage();
+              const result = await waitForPagesPreview(page, process.env.PREVIEW_URL, {
+                attempts: 12,
+                intervalMs: 5000,
+                requiredConsecutiveSuccesses: 2,
+                navigationTimeoutMs: 10000
+              });
+              if (!result.ready) {
+                throw new Error(`Pages Preview did not become stable after ${result.attempts} attempts: ${process.env.PREVIEW_URL}`);
+              }
+              console.log(`PASS: Playwright verified the app entry point and studio.js on ${page.url()} after ${result.attempts} attempts.`);
+            } finally {
+              await browser.close();
+            }
+          })().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          NODE
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## Temporary Pages preview"; echo; echo "- Checkout ref: $DEPLOY_REF"; echo "- Pages preview alias: $DEPLOY_BRANCH"; echo "- Request: $DEPLOY_REQUEST_ID"; echo "- Branch preview URL: ${PREVIEW_URL:-not-verified}"; echo "- Wrangler deployment URL: ${DEPLOYMENT_URL:-not-reported}"; echo "- Result: ${{ job.status }}"; } >> "$GITHUB_STEP_SUMMARY"

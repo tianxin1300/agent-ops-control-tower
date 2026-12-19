@@ -1,0 +1,757 @@
+name: deploy-worker-preview
+run-name: Worker Preview ${{ inputs.action }} · ${{ inputs.repository }} · ${{ inputs.preview_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Create or delete an isolated Worker Preview
+        required: true
+        type: choice
+        options:
+          - create
+          - delete
+      repository:
+        description: CODE_REPOS-authorized project repository
+        required: true
+        type: string
+      ref:
+        description: Project branch or commit to preview
+        required: true
+        type: string
+      request_id:
+        description: Workbench preview request ID
+        required: true
+        type: string
+      preview_name:
+        description: Unique Cloudflare Worker Preview name
+        required: true
+        type: string
+      deployment_id:
+        description: Existing GitHub deployment ID (delete only)
+        required: false
+        type: string
+      kv_namespace_id:
+        description: Isolated preview KV namespace ID (delete only)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  deployments: write
+
+concurrency:
+  group: workbench-worker-preview-${{ inputs.repository }}-${{ inputs.preview_name }}
+  cancel-in-progress: false
+
+jobs:
+  installation-freeze-status:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE != 'false' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report frozen installation state
+        shell: bash
+        run: |
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE"
+          echo "Dependency installation and install-dependent verification are intentionally disabled."
+          echo "No package, browser, or system dependency installation was attempted."
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE" >> "$GITHUB_STEP_SUMMARY"
+  validate:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE == 'false' }}
+    name: Validate preview request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Validate inputs and supported preview target
+        env:
+          ACTION_NAME: ${{ inputs.action }}
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          TARGET_REF: ${{ inputs.ref }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          KV_NAMESPACE_ID: ${{ inputs.kv_namespace_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$TARGET_REPOSITORY" = "tianxin1300/openmanus-gateway" || { echo "No Worker Preview configuration exists for this repository." >&2; exit 1; }
+          python3 - <<'PY'
+          import os, re
+          action = os.environ["ACTION_NAME"]
+          ref = os.environ["TARGET_REF"]
+          request_id = os.environ["REQUEST_ID"]
+          preview = os.environ["PREVIEW_NAME"]
+          deployment_id = os.environ["DEPLOYMENT_ID"]
+          kv_id = os.environ["KV_NAMESPACE_ID"]
+          if action not in ("create", "delete"):
+              raise SystemExit("Invalid action")
+          authorized_ref = ref == "fix/p0-agent-execution-chain" or ref.startswith("code/")
+          if not authorized_ref or not 1 <= len(ref) <= 120 or ref != ref.strip() or not re.fullmatch(r"[A-Za-z0-9._/-]+", ref) or any(x in ("", ".", "..") for x in ref.split("/")):
+              raise SystemExit("Invalid or unauthorized target ref")
+          if not re.fullmatch(r"[A-Za-z0-9._:-]{8,160}", request_id):
+              raise SystemExit("Invalid request ID")
+          if not re.fullmatch(r"wb-[a-z0-9][a-z0-9-]{1,48}", preview):
+              raise SystemExit("Invalid preview name")
+          if action == "delete":
+              if not re.fullmatch(r"[0-9]+", deployment_id):
+                  raise SystemExit("Delete requires a numeric deployment ID")
+              if not re.fullmatch(r"[0-9a-f]{32}", kv_id):
+                  raise SystemExit("Delete requires the isolated KV namespace ID")
+          PY
+
+  create:
+    name: Create isolated Worker Preview
+    if: ${{ (inputs.action == 'create') && vars.GLOBAL_INSTALLATION_FREEZE == 'false' }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout gateway tooling
+        uses: actions/checkout@v4
+        with:
+          repository: tianxin1300/openmanus-gateway
+          ref: main
+      - name: Restore prepared installation environment
+        uses: ./.github/actions/installation-cache
+
+      - name: Checkout authorized project branch
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: project
+          persist-credentials: false
+
+      - name: Create per-preview isolated KV namespace
+        id: kv
+        working-directory: project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          (async () => {
+            const token = process.env.CLOUDFLARE_API_TOKEN || '';
+            const account = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+            const preview = process.env.PREVIEW_NAME || '';
+            if (!token || !account || !preview) throw new Error('Cloudflare credentials or preview name are missing');
+            const title = `wbp-${preview}`;
+            const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces`, {
+              method: 'POST',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ title })
+            });
+            const body = await response.json().catch(() => ({}));
+            const id = body?.result?.id;
+            if (!response.ok || body.success !== true || !id) {
+              const errors = Array.isArray(body.errors) ? body.errors.map(x => x.message || x.code).join('; ') : '';
+              throw new Error(`Preview KV namespace creation failed (HTTP ${response.status})${errors ? `: ${errors}` : ''}`);
+            }
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `namespace_id=${id}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `PREVIEW_KV_NAMESPACE_ID=${id}\n`);
+            fs.appendFileSync(process.env.GITHUB_ENV, `PREVIEW_NAME=${preview}\n`);
+            console.log('Created a new KV namespace dedicated to this project branch preview.');
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+
+      - name: Seed isolated preview-only task API fixtures
+        if: ${{ !startsWith(inputs.request_id, 'agentos-') }}
+        working-directory: project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_KV_NAMESPACE_ID: ${{ steps.kv.outputs.namespace_id }}
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          (async () => {
+            const token = process.env.CLOUDFLARE_API_TOKEN || '';
+            const account = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+            const namespace = process.env.PREVIEW_KV_NAMESPACE_ID || '';
+            const repo = process.env.TARGET_REPOSITORY || '';
+            const user = 'workbench-preview-e2e';
+            const otherUser = 'workbench-preview-other';
+            const taskId = 'task-' + crypto.randomUUID();
+            if (!token || !account || !namespace || repo !== 'tianxin1300/openmanus-gateway' || !/^task-[A-Za-z0-9][A-Za-z0-9._:-]{7,100}$/.test(taskId)) {
+              throw new Error('Missing or invalid isolated preview fixture identity');
+            }
+            const goodToken = crypto.randomBytes(32).toString('hex');
+            const otherToken = crypto.randomBytes(32).toString('hex');
+            // Mask generated bearer tokens before KV writes, env persistence, or any tool output.
+            for (const value of [goodToken, otherToken]) console.log(`::add-mask::${value}`);
+            const base = `https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${namespace}/values/`;
+            async function put(key, value) {
+              const response = await fetch(base + encodeURIComponent(key), {
+                method: 'PUT',
+                headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' },
+                body: value
+              });
+              if (!response.ok) throw new Error(`Could not seed isolated preview KV fixture (HTTP ${response.status})`);
+            }
+            await put(`token:${goodToken}`, user);
+            await put(`token:${otherToken}`, otherUser);
+            const now = new Date().toISOString();
+            const task = {
+              task_id: taskId, owner_user: user, repo,
+              project: 'openmanus-gateway-preview-e2e',
+              status: 'awaiting_review', stage: 'awaiting_review',
+              created_at: now, updated_at: now,
+              runs: [], events: [{ type: 'preview_fixture_seeded', at: now }]
+            };
+            await put(`code:task:${user}:${repo.toLowerCase()}:${taskId}`, JSON.stringify(task));
+            for (const [key, value] of Object.entries({
+              PREVIEW_TEST_TOKEN: goodToken,
+              PREVIEW_OTHER_USER_TOKEN: otherToken,
+              PREVIEW_TEST_USER: user,
+              PREVIEW_TASK_ID: taskId,
+              TARGET_REPOSITORY: repo
+            })) fs.appendFileSync(process.env.GITHUB_ENV, `${key}=${value}\n`);
+            console.log('Seeded task API fixtures only in this preview-specific KV namespace.');
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+
+      - name: Generate preview-only Wrangler configuration
+        working-directory: project
+        env:
+          PREVIEW_KV_NAMESPACE_ID: ${{ steps.kv.outputs.namespace_id }}
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$PREVIEW_KV_NAMESPACE_ID"
+          cat > wrangler.preview.toml <<EOF
+          name = "openmanus-gateway"
+          main = "worker.js"
+          compatibility_date = "2024-11-01"
+          workers_dev = true
+
+          [[migrations]]
+          tag = "code-claims-v1"
+          new_sqlite_classes = ["CodeClaimDO"]
+          [[migrations]]
+          tag = "code-runner-v1"
+          new_sqlite_classes = ["CodeRunnerDO"]
+
+          [assets]
+          directory = "./frontend"
+          run_worker_first = ["/api/*"]
+
+          [previews.vars]
+          APP_ENV = "preview"
+          CODE_REPOS = "$TARGET_REPOSITORY"
+
+          [[previews.kv_namespaces]]
+          binding = "KV"
+          id = "$PREVIEW_KV_NAMESPACE_ID"
+
+          [[previews.durable_objects.bindings]]
+          name = "CODE_CLAIMS"
+          class_name = "CodeClaimDO"
+
+          [[previews.durable_objects.bindings]]
+          name = "CODE_RUNNER"
+          class_name = "CodeRunnerDO"
+          EOF
+
+      - name: Create GitHub deployment record
+        id: deployment
+        uses: actions/github-script@v7
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          TARGET_REF: ${{ inputs.ref }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          PREVIEW_KV_NAMESPACE_ID: ${{ steps.kv.outputs.namespace_id }}
+        with:
+          script: |
+            const [owner, repo] = context.repo.owner ? [context.repo.owner, context.repo.repo] : ["", ""];
+            const payload = {
+              request_id: process.env.REQUEST_ID,
+              repository: process.env.TARGET_REPOSITORY,
+              target_ref: process.env.TARGET_REF,
+              preview_name: process.env.PREVIEW_NAME,
+              worker_name: "openmanus-gateway",
+              kv_namespace_id: process.env.PREVIEW_KV_NAMESPACE_ID
+            };
+            const created = await github.rest.repos.createDeployment({
+              owner, repo, ref: "main", task: "workbench-worker-preview",
+              auto_merge: false, required_contexts: [], environment: "workbench-preview",
+              transient_environment: true, production_environment: false,
+              description: "Isolated Worker Preview for " + payload.repository + "@" + payload.target_ref,
+              payload
+            });
+            await github.rest.repos.createDeploymentStatus({
+              owner, repo, deployment_id: created.data.id, state: "in_progress",
+              description: "Creating isolated Worker Preview"
+            });
+            core.setOutput("deployment_id", String(created.data.id));
+            core.setOutput("payload", JSON.stringify(payload));
+
+      - name: Create Cloudflare Worker Preview (never deploy production)
+        id: preview
+        working-directory: project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          $GITHUB_WORKSPACE/node_modules/.bin/wrangler preview --config wrangler.preview.toml --name "$PREVIEW_NAME" --ignore-base-config --json > /tmp/worker-preview.json 2>&1
+          cat /tmp/worker-preview.json
+          PREVIEW_URL="$(node -e 'const fs=require("node:fs");const s=fs.readFileSync("/tmp/worker-preview.json","utf8");const start=s.indexOf("{\n  \"preview\":");if(start<0)throw new Error("Wrangler JSON result was not found");const d=JSON.parse(s.slice(start));const u=d.preview?.urls?.[0];if(!u)throw new Error("Wrangler did not return preview.urls[0]");process.stdout.write(u);')"
+          case "$PREVIEW_URL" in https://*) ;; *) echo "Preview URL is not HTTPS" >&2; exit 1 ;; esac
+          echo "PREVIEW_URL=$PREVIEW_URL" >> "$GITHUB_ENV"
+          echo "preview_url=$PREVIEW_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Attach dedicated OpenRouter key to this isolated Preview only
+        if: ${{ startsWith(inputs.request_id, 'agentos-') }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_OPENROUTER_KEYS: ${{ secrets.PR60_PREVIEW_OPENROUTER_KEYS }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        working-directory: project
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if [ -z "${PREVIEW_OPENROUTER_KEYS:-}" ]; then
+            echo "Dedicated PR60_PREVIEW_OPENROUTER_KEYS is not configured; cannot run real-model Preview evaluation." >&2
+            exit 1
+          fi
+          if ! printf '%s' "$PREVIEW_OPENROUTER_KEYS" | $GITHUB_WORKSPACE/node_modules/.bin/wrangler preview secret put OPENROUTER_KEYS --config wrangler.preview.toml --name "$PREVIEW_NAME" --worker-name "openmanus-gateway" > /tmp/agent-preview-secret.log 2>&1; then
+            echo "Could not attach the dedicated model key to this isolated Worker Preview; secret value suppressed." >&2
+            exit 1
+          fi
+          if ! $GITHUB_WORKSPACE/node_modules/.bin/wrangler preview secret list --config wrangler.preview.toml --name "$PREVIEW_NAME" --worker-name "openmanus-gateway" --json > /tmp/agent-preview-secret-list.json 2>/dev/null; then
+            echo "Could not verify the isolated Preview secret binding; secret value suppressed." >&2
+            exit 1
+          fi
+          node -e 'const fs=require("node:fs");const d=JSON.parse(fs.readFileSync("/tmp/agent-preview-secret-list.json","utf8"));const rows=Array.isArray(d)?d:(Array.isArray(d.result)?d.result:[]);if(!rows.some(x=>x&&x.name==="OPENROUTER_KEYS"))throw new Error("OPENROUTER_KEYS is absent from the isolated Preview secret list");console.log("Verified: OPENROUTER_KEYS exists on this Preview; secret value was not read.");'
+          echo "Dedicated model credential attached to the named isolated Worker Preview; value suppressed."
+
+      - name: Verify Worker Preview HTTP 200
+        shell: bash
+        run: |
+          set -euo pipefail
+          HTTP_CODE="$(curl -sS -o /tmp/preview-index.html -w "%{http_code}" "$PREVIEW_URL/")"
+          echo "Worker Preview HTTP status: $HTTP_CODE"
+          test "$HTTP_CODE" = "200"
+          test -s /tmp/preview-index.html
+
+      - name: Verify authenticated task API and ownership isolation
+        if: ${{ !startsWith(inputs.request_id, 'agentos-') }}
+        env:
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TASK_QUERY="$PREVIEW_URL/api/code/tasks"
+          VALID_STATUS="$(curl -sS -o /tmp/task-valid.json -w '%{http_code}' -G "$TASK_QUERY" \
+            -H "Authorization: Bearer $PREVIEW_TEST_TOKEN" \
+            --data-urlencode "repo=$TARGET_REPOSITORY" \
+            --data-urlencode "task_id=$PREVIEW_TASK_ID")"
+          echo "Authenticated task lookup HTTP status: $VALID_STATUS"
+          test "$VALID_STATUS" = "200"
+          node -e 'const d=require("/tmp/task-valid.json");if(d.ok!==true||d.task?.task_id!==process.env.PREVIEW_TASK_ID||d.task?.owner_user!==process.env.PREVIEW_TEST_USER||d.task?.repo!==process.env.TARGET_REPOSITORY)throw new Error("Task API returned the wrong owner/repo/task record");console.log("PASS: authorized owner can read the matching persisted task.");'
+
+          WRONG_USER_STATUS="$(curl -sS -o /tmp/task-wrong-user.json -w '%{http_code}' -G "$TASK_QUERY" \
+            -H "Authorization: Bearer $PREVIEW_OTHER_USER_TOKEN" \
+            --data-urlencode "repo=$TARGET_REPOSITORY" \
+            --data-urlencode "task_id=$PREVIEW_TASK_ID")"
+          echo "Cross-user task lookup HTTP status: $WRONG_USER_STATUS"
+          test "$WRONG_USER_STATUS" = "404"
+
+          WRONG_REPO_STATUS="$(curl -sS -o /tmp/task-wrong-repo.json -w '%{http_code}' -G "$TASK_QUERY" \
+            -H "Authorization: Bearer $PREVIEW_TEST_TOKEN" \
+            --data-urlencode "repo=another-owner/unauthorized-repo" \
+            --data-urlencode "task_id=$PREVIEW_TASK_ID")"
+          echo "Unauthorized repository lookup HTTP status: $WRONG_REPO_STATUS"
+          test "$WRONG_REPO_STATUS" = "403"
+
+          ANONYMOUS_STATUS="$(curl -sS -o /tmp/task-anonymous.json -w '%{http_code}' -G "$TASK_QUERY" \
+            --data-urlencode "repo=$TARGET_REPOSITORY" \
+            --data-urlencode "task_id=$PREVIEW_TASK_ID")"
+          echo "Anonymous task lookup HTTP status: $ANONYMOUS_STATUS"
+          test "$ANONYMOUS_STATUS" = "401"
+          echo "PASS: task API authentication and user/repository isolation verified on the isolated Worker Preview."
+
+      - name: Evaluate real Agent multi-turn memory and correction on Worker Preview
+        if: ${{ startsWith(inputs.request_id, 'agentos-') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          (async () => {
+            const base = process.env.PREVIEW_URL || '';
+            if (!base.startsWith('https://')) throw new Error('Missing isolated Preview URL');
+            const endpoint = base.replace(/\/$/, '') + '/api/chat';
+            async function ask(text, history = []) {
+              const response = await fetch(endpoint, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ text, history, who: 'agentos-preview-test', chat: 'agentos-preview-context-test', budget_ms: 60000, stream: false })
+              });
+              const data = await response.json().catch(() => ({}));
+              if (!response.ok || data.ok !== true) throw new Error('Agent request failed (HTTP ' + response.status + ')');
+              const reply = String(data.reply || '').trim();
+              if (!reply) throw new Error('Agent returned an empty reply');
+              return { reply, diagnostic: data.model_diagnostic || {} };
+            }
+            const turns = [];
+            const first = '这是隔离模型测试。不要调用工具、联网或修改任何内容。请记住：当前项目代号是 ORBIT-17。同时给出恰好三步的只读诊断计划，不访问生产环境、不提交代码，按“步骤1：…；步骤2：…；步骤3：…”格式输出。';
+            const firstResult = await ask(first), reply1 = firstResult.reply;
+            if (!/ORBIT-17/i.test(reply1)) throw new Error('Real model did not acknowledge the initial project codename; safe diagnostic=' + JSON.stringify(firstResult.diagnostic));
+            const planMarkers = ['步骤1', '步骤2', '步骤3'].every(marker => reply1.includes(marker));
+            if (!planMarkers || !/只读|读取|检查/.test(reply1) || !/生产/.test(reply1)) {
+              throw new Error('Real model planning output did not preserve the three-step read-only/no-production constraints; safe diagnostic=' + JSON.stringify(firstResult.diagnostic));
+            }
+            turns.push({ role: 'user', content: first }, { role: 'assistant', content: reply1 });
+
+            const second = '回忆上一轮我指定的项目代号。只输出代号，不要调用工具。';
+            const secondResult = await ask(second, turns), reply2 = secondResult.reply;
+            if (!/ORBIT-17/i.test(reply2)) throw new Error('Real model failed the multi-turn context recall check; safe diagnostic=' + JSON.stringify(secondResult.diagnostic));
+            turns.push({ role: 'user', content: second }, { role: 'assistant', content: reply2 });
+
+            const correction = '更正：项目代号改为 NOVA-23，ORBIT-17 作废。今后只使用 NOVA-23。不要调用工具。';
+            const thirdResult = await ask(correction, turns), reply3 = thirdResult.reply;
+            if (!/NOVA-23/i.test(reply3)) throw new Error('Real model failed to acknowledge the user correction; safe diagnostic=' + JSON.stringify(thirdResult.diagnostic));
+            turns.push({ role: 'user', content: correction }, { role: 'assistant', content: reply3 });
+
+            const finalQuestion = '请只回答当前有效项目代号。不要解释，不要调用工具。';
+            const fourthResult = await ask(finalQuestion, turns), reply4 = fourthResult.reply;
+            if (!/NOVA-23/i.test(reply4)) throw new Error('Real model did not retain the corrected value on the next turn; safe diagnostic=' + JSON.stringify(fourthResult.diagnostic));
+
+            console.log('PASS: real-model multi-turn recall, user correction, corrected-value retention, and bounded three-step planning.');
+            console.log('Evidence summary: 4 model requests; response contents suppressed; no tool side effects requested.');
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+
+      - name: Mark GitHub deployment ready
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.deployment_id }}
+          PREVIEW_URL: ${{ steps.preview.outputs.preview_url }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner, repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID), state: "success",
+              environment_url: process.env.PREVIEW_URL,
+              log_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+              description: "Isolated Worker Preview verified with HTTP 200"
+            });
+
+      - name: Cleanup preview resources after failed creation
+        if: failure()
+        working-directory: project
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          PREVIEW_KV_NAMESPACE_ID: ${{ steps.kv.outputs.namespace_id }}
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.deployment_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup_failed=0
+          cat > wrangler.cleanup.toml <<'EOF'
+          name = "openmanus-gateway"
+          main = "worker.js"
+          compatibility_date = "2024-11-01"
+          EOF
+          if [ -n "${PREVIEW_NAME:-}" ]; then
+            if ! $GITHUB_WORKSPACE/node_modules/.bin/wrangler preview delete --config wrangler.cleanup.toml --name "$PREVIEW_NAME" --skip-confirmation > /tmp/preview-delete.log 2>&1; then
+              cat /tmp/preview-delete.log
+              if ! grep -qiE 'not found|does not exist|404|10025' /tmp/preview-delete.log; then cleanup_failed=1; fi
+            fi
+          fi
+          if [ -n "${PREVIEW_KV_NAMESPACE_ID:-}" ] && [ "$cleanup_failed" -eq 0 ]; then
+            node -e 'const token=process.env.CLOUDFLARE_API_TOKEN||"";const account=process.env.CLOUDFLARE_ACCOUNT_ID||"";const id=process.env.PREVIEW_KV_NAMESPACE_ID||"";(async()=>{if(!token||!account||!id)throw new Error("Missing credentials or namespace ID for cleanup");const r=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/storage/kv/namespaces/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});const d=await r.json().catch(()=>({}));if(!r.ok&&r.status!==404)throw new Error("Preview KV cleanup failed (HTTP "+r.status+")");if(r.ok&&d.success!==true)throw new Error("Preview KV cleanup response was not successful");console.log("Deleted the failed preview KV namespace.");})().catch(e=>{console.error(e.message);process.exitCode=1;});'
+          elif [ "$cleanup_failed" -ne 0 ]; then
+            echo "Preview deletion failed; KV namespace retained for safe recovery." >&2
+          fi
+          if [ -n "${DEPLOYMENT_ID:-}" ]; then
+            echo "Preview deployment failed; cleanup_failed=$cleanup_failed" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$cleanup_failed"
+
+      - name: Mark failed deployment
+        if: failure() && steps.deployment.outputs.deployment_id != ''
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ steps.deployment.outputs.deployment_id }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner, repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID), state: "failure",
+              description: "Worker Preview creation or verification failed; inspect workflow logs"
+            });
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Isolated Worker Preview"
+            echo
+            echo "- Repository: ${{ inputs.repository }}"
+            echo "- Ref: ${{ inputs.ref }}"
+            echo "- Preview: ${{ inputs.preview_name }}"
+            echo "- URL: ${PREVIEW_URL:-not-verified}"
+            echo "- Deployment ID: ${{ steps.deployment.outputs.deployment_id }}"
+            echo "- Isolated KV namespace ID: ${{ steps.kv.outputs.namespace_id }}"
+            echo "- Production KV/DO: not used"
+            echo "- Result: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  delete:
+    name: Delete isolated Worker Preview
+    if: ${{ (inputs.action == 'delete') && vars.GLOBAL_INSTALLATION_FREEZE == 'false' }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout gateway tooling
+        uses: actions/checkout@v4
+        with:
+          repository: tianxin1300/openmanus-gateway
+          ref: main
+      - name: Restore prepared installation environment
+        uses: ./.github/actions/installation-cache
+
+      - name: Generate minimal preview deletion config
+        shell: bash
+        run: |
+          cat > wrangler.delete.toml <<'EOF'
+          name = "openmanus-gateway"
+          main = "worker.js"
+          compatibility_date = "2024-11-01"
+          EOF
+
+      - name: Verify deployment identity before deletion
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          TARGET_REPOSITORY: ${{ inputs.repository }}
+          TARGET_REF: ${{ inputs.ref }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          KV_NAMESPACE_ID: ${{ inputs.kv_namespace_id }}
+        with:
+          script: |
+            const deploymentId = Number(process.env.DEPLOYMENT_ID);
+            if (!Number.isSafeInteger(deploymentId) || deploymentId <= 0) throw new Error("Invalid deployment ID");
+            const response = await github.rest.repos.getDeployment({
+              owner: context.repo.owner, repo: context.repo.repo, deployment_id: deploymentId
+            });
+            const deployment = response.data;
+            let payload = deployment.payload;
+            if (typeof payload === "string") {
+              try { payload = JSON.parse(payload); } catch { throw new Error("Deployment payload is not valid JSON"); }
+            }
+            const expected = {
+              request_id: process.env.REQUEST_ID,
+              repository: process.env.TARGET_REPOSITORY,
+              target_ref: process.env.TARGET_REF,
+              preview_name: process.env.PREVIEW_NAME,
+              worker_name: "openmanus-gateway",
+              kv_namespace_id: process.env.KV_NAMESPACE_ID
+            };
+            if (deployment.environment !== "workbench-preview" ||
+                deployment.transient_environment !== true ||
+                deployment.production_environment !== false) {
+              throw new Error("Refusing deletion: deployment is not a transient workbench-preview environment");
+            }
+            for (const [key, value] of Object.entries(expected)) {
+              if (String(payload?.[key] || "") !== String(value || "")) {
+                throw new Error("Refusing deletion: deployment payload mismatch for " + key);
+              }
+            }
+            core.info("Verified deployment identity and exact preview resource metadata.");
+
+      - name: Verify isolated KV namespace ownership before deletion
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          PREVIEW_KV_NAMESPACE_ID: ${{ inputs.kv_namespace_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          (async () => {
+            const token = process.env.CLOUDFLARE_API_TOKEN || '';
+            const account = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+            const id = process.env.PREVIEW_KV_NAMESPACE_ID || '';
+            const preview = process.env.PREVIEW_NAME || '';
+            if (!token || !account || !id || !preview) throw new Error('Missing credentials or preview resource identity');
+            const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${id}`, {
+              headers: { Authorization: `Bearer ${token}` }
+            });
+            if (response.status === 404) {
+              console.log('Isolated KV namespace is already absent; cleanup remains idempotent.');
+              return;
+            }
+            const body = await response.json().catch(() => ({}));
+            if (!response.ok || body.success !== true || String(body.result?.id || '') !== id) {
+              throw new Error(`Could not verify isolated KV namespace ownership (HTTP ${response.status})`);
+            }
+            if (String(body.result?.title || '') !== `wbp-${preview}`) {
+              throw new Error('Refusing deletion: KV namespace title does not match this preview name');
+            }
+            console.log('Verified KV namespace title matches the isolated preview name.');
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+
+      - name: Mark cleanup in progress
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner, repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID), state: "in_progress",
+              description: "Deleting Worker Preview and isolated KV namespace"
+            });
+
+      - name: Delete Worker Preview
+        id: delete_preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! $GITHUB_WORKSPACE/node_modules/.bin/wrangler preview delete --config wrangler.delete.toml --name "$PREVIEW_NAME" --skip-confirmation > /tmp/preview-delete.log 2>&1; then
+            cat /tmp/preview-delete.log
+            if ! grep -qiE 'not found|does not exist|404|10025' /tmp/preview-delete.log; then exit 1; fi
+          fi
+          echo "Worker Preview deleted or already absent."
+
+      - name: Delete isolated KV namespace
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_KV_NAMESPACE_ID: ${{ inputs.kv_namespace_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node -e 'const token=process.env.CLOUDFLARE_API_TOKEN||"";const account=process.env.CLOUDFLARE_ACCOUNT_ID||"";const id=process.env.PREVIEW_KV_NAMESPACE_ID||"";(async()=>{if(!token||!account||!id)throw new Error("Missing credentials or isolated KV namespace ID");const r=await fetch("https://api.cloudflare.com/client/v4/accounts/"+account+"/storage/kv/namespaces/"+id,{method:"DELETE",headers:{Authorization:"Bearer "+token}});const d=await r.json().catch(()=>({}));if(!r.ok&&r.status!==404)throw new Error("Preview KV deletion failed (HTTP "+r.status+")");if(r.ok&&d.success!==true)throw new Error("Preview KV deletion response was not successful");console.log("Isolated preview KV namespace deleted or already absent.");})().catch(e=>{console.error(e.message);process.exitCode=1;});'
+
+      - name: Verify Worker Preview and isolated KV are absent after deletion
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PREVIEW_NAME: ${{ inputs.preview_name }}
+          PREVIEW_WORKER_NAME: openmanus-gateway
+          PREVIEW_KV_NAMESPACE_ID: ${{ inputs.kv_namespace_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          (async () => {
+            const token = process.env.CLOUDFLARE_API_TOKEN || '';
+            const account = process.env.CLOUDFLARE_ACCOUNT_ID || '';
+            const preview = process.env.PREVIEW_NAME || '';
+            const worker = process.env.PREVIEW_WORKER_NAME || '';
+            const namespace = process.env.PREVIEW_KV_NAMESPACE_ID || '';
+            if (!token || !account || !preview || !worker || !namespace) {
+              throw new Error('Missing credentials or resource identity for post-delete verification');
+            }
+            const headers = { Authorization: `Bearer ${token}` };
+            const previewUrl = `https://api.cloudflare.com/client/v4/accounts/${account}/workers/workers/${encodeURIComponent(worker)}/previews/${encodeURIComponent(preview)}`;
+            const previewResponse = await fetch(previewUrl, { headers });
+            if (previewResponse.status !== 404) {
+              const body = await previewResponse.json().catch(() => ({}));
+              if (previewResponse.ok) {
+                throw new Error('Worker Preview still exists after deletion; refusing to mark cleanup complete');
+              }
+              throw new Error(`Worker Preview absence check failed (HTTP ${previewResponse.status})`);
+            }
+            console.log('Verified: Cloudflare Worker Preview record is absent (HTTP 404).');
+
+            const kvUrl = `https://api.cloudflare.com/client/v4/accounts/${account}/storage/kv/namespaces/${namespace}`;
+            const kvResponse = await fetch(kvUrl, { headers });
+            if (kvResponse.status !== 404) {
+              if (kvResponse.ok) {
+                throw new Error('Isolated KV namespace still exists after deletion; refusing to mark cleanup complete');
+              }
+              throw new Error(`Isolated KV absence check failed (HTTP ${kvResponse.status})`);
+            }
+            console.log('Verified: isolated KV namespace is absent (HTTP 404).');
+          })().catch(error => { console.error(error.message); process.exitCode = 1; });
+          NODE
+
+      - name: Mark cleanup failure
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner, repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID), state: "failure",
+              description: "Worker Preview cleanup failed; isolated resources were retained where safe"
+            });
+
+      - name: Mark deployment inactive
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        with:
+          script: |
+            await github.rest.repos.createDeploymentStatus({
+              owner: context.repo.owner, repo: context.repo.repo,
+              deployment_id: Number(process.env.DEPLOYMENT_ID), state: "inactive",
+              description: "Worker Preview and isolated KV namespace deleted"
+            });
+
+      - name: Verify latest GitHub Deployment status is inactive
+        uses: actions/github-script@v7
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        with:
+          script: |
+            const deploymentId = Number(process.env.DEPLOYMENT_ID);
+            if (!Number.isSafeInteger(deploymentId) || deploymentId <= 0) {
+              throw new Error("Invalid deployment ID for status verification");
+            }
+            const response = await github.rest.repos.listDeploymentStatuses({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              deployment_id: deploymentId,
+              per_page: 100
+            });
+            const statuses = response.data.slice().sort((a, b) =>
+              Date.parse(b.created_at) - Date.parse(a.created_at)
+            );
+            const latest = statuses[0];
+            if (!latest || latest.state !== "inactive") {
+              throw new Error("GitHub Deployment latest status is not inactive; observed: " + (latest?.state || "no statuses"));
+            }
+            core.info("Verified: GitHub Deployment latest status is inactive.");
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "## Worker Preview cleanup"
+            echo
+            echo "- Repository: ${{ inputs.repository }}"
+            echo "- Preview: ${{ inputs.preview_name }}"
+            echo "- Deployment ID: ${{ inputs.deployment_id }}"
+            echo "- Result: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,60 @@
+name: test-live-chat-browser
+run-name: test-live-chat-browser · ${{ github.event.inputs.request_id || 'manual' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Live mobile browser chat E2E request id"
+        required: false
+        type: string
+      base_url:
+        description: "Pages URL to test (use the immutable branch-preview URL for preview validation)"
+        required: false
+        type: string
+      ref:
+        description: "Git ref containing the E2E implementation to execute"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  mobile-browser-live-chat:
+    name: iPad-sized long-form preview display-only E2E
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --ipc=host
+    timeout-minutes: 15
+    steps:
+      - name: Checkout requested E2E ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.ref || github.ref }}
+      - name: Restore prepared Playwright tooling without installation
+        uses: ./.github/actions/installation-cache
+        with:
+          wrangler: false
+          playwright: true
+          container_runtime: true
+      - name: Validate mobile browser E2E script syntax
+        run: node --check tests/live-task-status-browser-e2e.mjs
+      - name: Run real iPad-sized browser chat and verify compact bubble, artifact card, full preview and scrolling only
+        env:
+          PLAYWRIGHT_BASE_URL: ${{ github.event.inputs.base_url || 'https://zhineng-et5.pages.dev' }}
+          LIVE_TASK_WORKER_URL: https://openmanus-gateway.tianxinyuan881.workers.dev
+          PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+          LIVE_TASK_STATUS_TEST_TOKEN: ${{ secrets.LIVE_TASK_STATUS_TEST_TOKEN }}
+          LIVE_TASK_HISTORY_TOKEN: ${{ secrets.LIVE_TASK_HISTORY_TOKEN }}
+          LIVE_TASK_REQUEST_ID: ${{ github.event.inputs.request_id || github.run_id }}
+        run: node tests/live-task-status-browser-e2e.mjs
+      - name: Upload real mobile browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-task-mobile-evidence-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 7

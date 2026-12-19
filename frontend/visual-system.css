@@ -1,0 +1,2307 @@
+/* 聚合体全局视觉系统（Light / Dark 自适应，统一对齐「用户设置」中性风格）
+ * 1. 全局跟随系统浅色/深色模式，去除非语义的绿/紫装饰色块；
+ * 2. 对话展示区跟随背景、字色清晰、输入框与日常对话卡片采用中性灰；
+ * 3. 保留代码改动差异、警告提示、链接与状态的语义区分色彩；
+ * 4. 统一「+ 添加到对话」面板、顶部栏及右上角弹窗、开发台顶栏按钮尺寸与配色。
+ */
+
+:root {
+  color-scheme: light dark;
+  --om-bg: #f7f8fb;
+  --om-surface: #ffffff;
+  --om-surface-alpha: rgba(255, 255, 255, 0.94);
+  --om-surface-2: #f4f5f7;
+  --om-surface-3: #eaecf0;
+  --om-surface-hover: #e2e5ea;
+  --om-border: #e4e8ef;
+  --om-border-strong: #d0d5dd;
+  --om-ink: #18181b;
+  --om-text: #202938;
+  --om-muted: #52525b;
+  --om-subtle: #71717a;
+  --om-btn-primary-bg: #18181b;
+  --om-btn-primary-ink: #ffffff;
+  --om-btn-primary-border: #18181b;
+  --om-link: #2563eb;
+  --om-ok-bg: #e7f5ec;
+  --om-ok-border: #b7dfc4;
+  --om-ok-ink: #166534;
+  --om-warn-bg: #fef7e6;
+  --om-warn-border: #f3d79b;
+  --om-warn-ink: #8a5300;
+  --om-err-bg: #fef2f2;
+  --om-err-border: #fecaca;
+  --om-err-ink: #b91c1c;
+  --om-info-bg: #eff6ff;
+  --om-info-border: #bfdbfe;
+  --om-info-ink: #1d4ed8;
+  --om-plan-bg: #f3e8ff;
+  --om-plan-border: #d8b4fe;
+  --om-plan-ink: #6b21a8;
+  --om-code-bg: #f4f5f7;
+  --om-code-border: #e4e8ef;
+  --om-code-ink: #18181b;
+  --om-backdrop: rgba(15, 23, 42, 0.42);
+  --om-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+  --om-shadow-lg: 0 20px 56px rgba(15, 23, 42, 0.16);
+
+  /* 映射旧版页面变量，避免残留历史色值 */
+  --canvas: var(--om-bg);
+  --panel: var(--om-surface);
+  --ink: var(--om-ink);
+  --text: var(--om-ink);
+  --muted: var(--om-muted);
+  --line: var(--om-border);
+  --accent: var(--om-btn-primary-bg);
+  --accent-strong: #27272a;
+  --accent-dark: #27272a;
+  --nav: var(--om-surface);
+  --nav-soft: var(--om-surface-2);
+  --agg-canvas: var(--om-bg);
+  --agg-panel: var(--om-surface);
+  --agg-panel-alpha: var(--om-surface-alpha);
+  --agg-ink: var(--om-ink);
+  --agg-muted: var(--om-muted);
+  --agg-subtle: var(--om-subtle);
+  --agg-line: var(--om-border);
+  --agg-box: var(--om-surface-2);
+  --agg-user-bub: var(--om-surface-2);
+  --agg-accent: var(--om-btn-primary-bg);
+  --agg-accent-strong: #27272a;
+  --agg-accent-soft: var(--om-surface-2);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --om-bg: #09090b;
+    --om-surface: #1c1c1e;
+    --om-surface-alpha: rgba(28, 28, 30, 0.94);
+    --om-surface-2: #242428;
+    --om-surface-3: #2c2c2e;
+    --om-surface-hover: #36363a;
+    --om-border: #27272a;
+    --om-border-strong: #3a3a3c;
+    --om-ink: #ffffff;
+    --om-text: #f4f4f5;
+    --om-muted: #a1a1aa;
+    --om-subtle: #71717a;
+    --om-btn-primary-bg: #3a3a3c;
+    --om-btn-primary-ink: #ffffff;
+    --om-btn-primary-border: #52525b;
+    --om-link: #60a5fa;
+    --om-ok-bg: rgba(34, 197, 94, 0.18);
+    --om-ok-border: rgba(34, 197, 94, 0.42);
+    --om-ok-ink: #86efac;
+    --om-warn-bg: rgba(245, 158, 11, 0.16);
+    --om-warn-border: rgba(245, 158, 11, 0.36);
+    --om-warn-ink: #fde047;
+    --om-err-bg: rgba(239, 68, 68, 0.18);
+    --om-err-border: rgba(239, 68, 68, 0.40);
+    --om-err-ink: #fca5a5;
+    --om-info-bg: rgba(59, 130, 246, 0.18);
+    --om-info-border: rgba(59, 130, 246, 0.42);
+    --om-info-ink: #93c5fd;
+    --om-plan-bg: rgba(139, 92, 246, 0.18);
+    --om-plan-border: rgba(139, 92, 246, 0.48);
+    --om-plan-ink: #c4b5fd;
+    --om-code-bg: #18181b;
+    --om-code-border: #27272a;
+    --om-code-ink: #f4f4f5;
+    --om-backdrop: rgba(0, 0, 0, 0.62);
+    --om-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
+    --om-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+    --accent-strong: #52525b;
+    --accent-dark: #52525b;
+    --agg-accent-strong: #52525b;
+  }
+}
+
+/* ==================== 全局画布与基础控件 ==================== */
+html, body {
+  background: var(--om-bg) !important;
+  color: var(--om-ink) !important;
+  color-scheme: dark !important;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--om-border-strong) !important;
+  outline-offset: 2px !important;
+}
+
+#box textarea:focus,
+#box textarea:focus-visible,
+#inp:focus,
+#inp:focus-visible {
+  outline: 0 !important;
+  box-shadow: none !important;
+}
+
+a, .bub a, .art-md a {
+  color: var(--om-link) !important;
+  text-decoration: underline;
+}
+
+/* ==================== 左侧边栏（修复黑白混色、看不清字体、模型框错乱） ==================== */
+#side {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border-right: 1px solid var(--om-border) !important;
+  box-shadow: none !important;
+}
+
+.om-brand {
+  border-bottom: 1px solid var(--om-border) !important;
+}
+
+#side .brand-mark,
+#side .om-brand-mark,
+.brand-mark {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  box-shadow: none !important;
+}
+
+.brand-name,
+.om-brand .brand-name {
+  color: var(--om-ink) !important;
+}
+
+.brand-caption,
+.om-brand .brand-caption,
+.om-brand-sub {
+  color: var(--om-muted) !important;
+}
+
+.side-icon-btn,
+#side-close,
+.om-mini-btn {
+  background: transparent !important;
+  color: var(--om-muted) !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+.side-icon-btn:hover,
+#side-close:hover,
+.om-mini-btn:hover {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+#new,
+#side #new,
+.om-new-chat {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+  border: 1px solid var(--om-btn-primary-border) !important;
+  box-shadow: none !important;
+}
+
+#new:hover,
+#side #new:hover,
+.om-new-chat:hover {
+  background: var(--accent-strong) !important;
+}
+
+.om-side-heading,
+.list-label,
+.om-library-empty,
+.list-empty,
+.om-user-copy small {
+  color: var(--om-muted) !important;
+}
+
+.om-project-item,
+.item,
+.om-library-item,
+.om-view-all {
+  background: transparent !important;
+  color: var(--om-ink) !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+}
+
+.om-project-item:hover,
+.om-project-item.on,
+.item:hover,
+.item.on,
+.om-library-item:hover,
+.om-view-all:hover {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.om-project-dot,
+.item:before,
+.item .rn,
+.item .x {
+  color: var(--om-muted) !important;
+  background: transparent !important;
+}
+
+#side .x:hover,
+.item .x:hover {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+}
+
+.om-search-wrap input,
+#chat-search {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+.om-search-wrap input::placeholder,
+#chat-search::placeholder {
+  color: var(--om-subtle) !important;
+}
+
+.sel-bar {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.sel-bar button {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+.sel-bar button.danger {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+  border-color: var(--om-err-border) !important;
+}
+
+#wipe,
+.om-wipe {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border) !important;
+  box-shadow: none !important;
+}
+
+#wipe:hover,
+.om-wipe:hover {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+  border-color: var(--om-err-border) !important;
+}
+
+/* 模型选择网格 & 子模型下拉 */
+.om-model-list {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 5px !important;
+  align-items: start !important;
+}
+
+.om-model-list button {
+  min-height: 34px !important;
+  height: auto !important;
+  padding: 6px 8px !important;
+  border-radius: 9px !important;
+  border: 1px solid var(--om-border) !important;
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+.om-model-list button:hover,
+.om-model-list button.on {
+  background: var(--om-surface-3) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.om-model-list button span {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.om-model-sub {
+  grid-column: 1 / -1 !important;
+  margin: 4px 0 6px 8px !important;
+  padding: 4px 0 4px 10px !important;
+  border-left: 2px solid var(--om-border-strong) !important;
+}
+
+.om-model-list .om-model-opt {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: var(--om-muted) !important;
+  min-height: 30px !important;
+}
+
+.om-model-list .om-model-opt:hover {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+.om-model-list .om-model-opt.on {
+  background: var(--om-surface-3) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+#current-model,
+.om-current-model {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.om-library-item .om-file-icon {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+}
+
+.om-lib-act {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.om-lib-act.danger {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+}
+
+/* 用户设置入口（确保高对比可见） */
+#user-settings,
+.om-user-settings {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border-top: 1px solid var(--om-border) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+#user-settings:hover,
+.om-user-settings:hover {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+.om-user-copy b {
+  color: var(--om-ink) !important;
+}
+
+.om-avatar {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+#side-scrim {
+  background: var(--om-backdrop) !important;
+}
+
+/* ==================== 顶部导航栏 & 右上角弹窗（大小/颜色统一） ==================== */
+#head {
+  background: var(--om-surface-alpha) !important;
+  border-bottom: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(12px) !important;
+  -webkit-backdrop-filter: blur(12px) !important;
+}
+
+#head h3,
+.head-title h3 {
+  color: var(--om-ink) !important;
+}
+
+.title-mark {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border) !important;
+  box-shadow: none !important;
+}
+
+#head #menu,
+#head .sec,
+.head-actions .header-action,
+#head #more,
+#head .more-button {
+  height: 34px !important;
+  min-height: 34px !important;
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+}
+
+#head #menu:hover,
+#head .sec:hover,
+.head-actions .header-action:hover,
+#head #more:hover,
+#head .more-button:hover,
+#head .more-button[aria-expanded="true"],
+#art-toggle.on {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+  border-color: var(--om-border-strong) !important;
+}
+
+.header-action .action-icon {
+  background: transparent !important;
+  color: var(--om-muted) !important;
+}
+
+.header-action:hover .action-icon,
+#art-toggle.on .action-icon {
+  background: transparent !important;
+  color: var(--om-ink) !important;
+}
+
+.art-badge {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+#msg-select.on {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+  border-color: var(--om-btn-primary-border) !important;
+}
+
+/* 右上角「更多」弹窗 #more-menu & 「导出」弹窗 #cx-menu */
+#more-menu,
+#more-menu.more-menu,
+#cx-menu {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  border-radius: 16px !important;
+  box-shadow: var(--om-shadow-lg) !important;
+  color: var(--om-ink) !important;
+  padding: 6px !important;
+  backdrop-filter: blur(16px) !important;
+}
+
+#more-menu.more-menu button,
+#cx-menu button {
+  min-height: 38px !important;
+  padding: 8px 10px !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  background: transparent !important;
+  color: var(--om-ink) !important;
+  font-size: 13px !important;
+  font-weight: 550 !important;
+  box-shadow: none !important;
+}
+
+#more-menu.more-menu button:hover,
+#cx-menu button:hover {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+#more-menu .mm-label {
+  color: var(--om-ink) !important;
+}
+
+#more-menu.more-menu button span {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+#more-menu.more-menu button i {
+  color: var(--om-subtle) !important;
+}
+
+#more-menu.more-menu button.danger,
+#more-menu.more-menu button.danger .mm-label {
+  color: var(--om-err-ink) !important;
+}
+
+#more-menu.more-menu button.danger span {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+  border-color: var(--om-err-border) !important;
+}
+
+#more-menu.more-menu button.danger:hover {
+  background: var(--om-err-bg) !important;
+}
+
+.more-divider {
+  background: var(--om-border) !important;
+}
+
+/* ==================== 对话展示区（跟随背景、白字、灰色卡片/输入框、语义保留） ==================== */
+#main,
+#msgs {
+  background: var(--om-bg) !important;
+  color: var(--om-ink) !important;
+}
+
+#status {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-muted) !important;
+  box-shadow: none !important;
+}
+
+#status:before {
+  background: var(--om-warn-ink) !important;
+}
+
+#status-refresh {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-muted) !important;
+}
+
+#status-refresh:hover {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+.row:before {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+/* AI 回答直接跟随画布背景显示，去色块边框 */
+#msgs .assistant .bub {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: var(--om-ink) !important;
+  padding-left: 4px !important;
+  padding-right: 4px !important;
+}
+
+#msgs .assistant .bub h1,
+#msgs .assistant .bub h2,
+#msgs .assistant .bub h3,
+#msgs .assistant .bub strong,
+#msgs .assistant .bub b,
+#msgs .assistant .bub p,
+#msgs .assistant .bub li,
+#msgs .assistant .bub span:not(.hl-c):not(.hl-s):not(.hl-n):not(.hl-k):not(.hl-t):not(.file-state) {
+  color: var(--om-ink) !important;
+}
+
+/* 用户日常对话卡片：统一中性灰 */
+#msgs .user .bub {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+#msgs .user .bub > div,
+#msgs .user .bub p {
+  color: var(--om-ink) !important;
+}
+
+.row.user .msg-time,
+.msg-time,
+.stream-status {
+  color: var(--om-muted) !important;
+}
+
+.row.user .edit-tools button {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+.row.user .edit-tools button:hover {
+  background: var(--om-surface-hover) !important;
+}
+
+.edit-ta {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+.bub blockquote {
+  background: var(--om-surface) !important;
+  border-left: 3px solid var(--om-border-strong) !important;
+  color: var(--om-muted) !important;
+}
+
+.bub code:not(pre code) {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.bub pre {
+  background: var(--om-code-bg) !important;
+  color: var(--om-code-ink) !important;
+  border: 1px solid var(--om-code-border) !important;
+}
+
+.cp {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+.cp:hover {
+  background: var(--om-surface-3) !important;
+}
+
+.bub hr, .art-md hr {
+  border-top: 1px solid var(--om-border) !important;
+}
+
+.md-table th, .md-table td {
+  border-color: var(--om-border-strong) !important;
+}
+
+.md-table th {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+.tools button {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border) !important;
+  box-shadow: none !important;
+}
+
+.tools button:hover {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+.tools button.retry {
+  background: var(--om-warn-bg) !important;
+  color: var(--om-warn-ink) !important;
+  border-color: var(--om-warn-border) !important;
+}
+
+.fb-btn.on.ok {
+  background: var(--om-ok-bg) !important;
+  color: var(--om-ok-ink) !important;
+  border-color: var(--om-ok-border) !important;
+}
+
+.fb-btn.on.bad {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+  border-color: var(--om-err-border) !important;
+}
+
+/* 保留带有警示或链接的提示区色彩 */
+.note,
+.om-warn,
+.hot-warn,
+.inf-warn,
+.rt-warn,
+.tr-warn {
+  background: var(--om-warn-bg) !important;
+  color: var(--om-warn-ink) !important;
+  border: 1px solid var(--om-warn-border) !important;
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+
+.om-err, .rt-err, .tr-st.err, .art-err {
+  background: var(--om-err-bg) !important;
+  color: var(--om-err-ink) !important;
+  border: 1px solid var(--om-err-border) !important;
+}
+
+/* 文件/产物卡片与消息文件标签 */
+.message-file,
+.art-card,
+.art-bundle,
+.chip {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+.message-file .file-kind,
+.art-go,
+.file-preview-label,
+.library-preview-label {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+.art-ico {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+.art-name, .art-bundle b { color: var(--om-ink) !important; }
+.art-sub { color: var(--om-muted) !important; }
+
+/* 导出条 */
+.exp-row .exp-toggle {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.exp-row .exp-list {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  box-shadow: var(--om-shadow-lg) !important;
+}
+
+.exp-row .exp-list button.exp-b {
+  color: var(--om-ink) !important;
+}
+
+.exp-row .exp-list button.exp-b:hover {
+  background: var(--om-surface-2) !important;
+}
+
+/* ==================== 首页工作区（与系统设置统一中性卡片） ==================== */
+#empty,
+#empty.workspace-home {
+  color: var(--om-ink) !important;
+}
+
+.workspace-hero,
+.workspace-command-center .workspace-hero {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border) !important;
+  box-shadow: none !important;
+}
+
+.workspace-eyebrow,
+.workspace-section-kicker,
+.workspace-section-heading > span,
+.workspace-lane-kicker,
+.workspace-hero-meta,
+.workspace-layer p,
+.workspace-flow-card p,
+.workspace-starter-copy,
+.suggestion-copy {
+  color: var(--om-muted) !important;
+}
+
+.workspace-status-dot {
+  background: var(--om-ok-ink) !important;
+  box-shadow: none !important;
+}
+
+.workspace-title,
+.workspace-title span,
+.workspace-section-heading h2,
+.workspace-lane-head b,
+.workspace-flow-heading,
+.workspace-layer b,
+.workspace-starter-title,
+.suggestion-title,
+.map-card .mc-h {
+  color: var(--om-ink) !important;
+}
+
+.workspace-description,
+.workspace-hero-meta b {
+  color: var(--om-text) !important;
+}
+
+.workspace-meta-separator {
+  background: var(--om-border) !important;
+}
+
+.workspace-primary {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+  border: 1px solid var(--om-btn-primary-border) !important;
+  box-shadow: none !important;
+}
+
+.workspace-secondary,
+.workspace-starter,
+.workspace-flow-card,
+.workspace-layer,
+.workspace-capabilities .map-card,
+.workspace-capabilities .cat-box,
+.workspace-capabilities .suggestion,
+.workspace-registry-form,
+.workspace-registry-results,
+.suggestion {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+.workspace-starter:hover,
+.workspace-secondary:hover,
+.workspace-capabilities .suggestion:hover,
+.suggestion:hover {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+}
+
+.workspace-starter-icon,
+.workspace-capabilities .suggestion-icon,
+.workspace-capabilities .map-card .suggestion-icon,
+.suggestion-icon,
+.workspace-flow-steps span {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.workspace-starter-arrow,
+.workspace-flow-steps i,
+.workspace-layer-index {
+  color: var(--om-muted) !important;
+}
+
+.workspace-capabilities .map-chips button,
+.map-chips button,
+.workspace-capabilities .cat-tabs .cat-tab,
+.cat-tab {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border) !important;
+}
+
+.workspace-capabilities .cat-tabs .cat-tab.on,
+.cat-tab.on {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+  border-color: var(--om-btn-primary-border) !important;
+}
+
+/* ==================== 输入区（灰色输入框、统一辅助按钮与工具栏） ==================== */
+#comp {
+  background: var(--om-bg) !important;
+  border-top: 1px solid var(--om-border) !important;
+}
+
+#box,
+#box.composer-box,
+#comp-pill {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+#box:focus-within,
+#box.composer-box:focus-within {
+  border-color: var(--om-muted) !important;
+  box-shadow: none !important;
+}
+
+#box textarea,
+#inp,
+#pill-text,
+#pill-text.has {
+  background: transparent !important;
+  color: var(--om-ink) !important;
+}
+
+#box textarea::placeholder,
+#inp::placeholder {
+  color: var(--om-subtle) !important;
+}
+
+#comp-fold,
+.pill-up {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  box-shadow: none !important;
+}
+
+#comp-fold:hover {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+/* 输入框内 + 按钮 & 语音按钮：中性灰，去掉绿 tint */
+#clip,
+.composer-attach,
+#pill-mic,
+#composer-actions .composer-mic,
+.composer-mic {
+  background: var(--om-surface-3) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+#clip:hover,
+.composer-attach:hover,
+#pill-mic:hover,
+#composer-actions .composer-mic:hover,
+.composer-mic:hover {
+  background: var(--om-surface-hover) !important;
+  border-color: var(--om-muted) !important;
+  color: var(--om-ink) !important;
+}
+
+.composer-mic.rec,
+#composer-actions .composer-mic.rec {
+  background: #dc2626 !important;
+  border-color: #dc2626 !important;
+  color: #ffffff !important;
+}
+
+/* 发送按钮 */
+#send {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+  border: 1px solid var(--om-btn-primary-border) !important;
+  box-shadow: none !important;
+}
+
+#send:hover {
+  background: var(--accent-strong) !important;
+}
+
+#send::before {
+  color: var(--om-btn-primary-ink) !important;
+}
+
+#send.is-stop {
+  background: #dc2626 !important;
+  border-color: #dc2626 !important;
+}
+
+/* 输入框上方工具栏（定位、语音、代码模式、同时启动、工具集、Direct/Plan 统一样式） */
+.composer-toolbar #loc-toggle,
+.composer-toolbar .loc-t,
+.composer-toolbar #mic,
+.composer-toolbar .om-chip,
+.composer-toolbar #om-both-start,
+.composer-toolbar .om-refresh,
+.composer-toolbar #toolhub-chip,
+.intent-toolhub-btn {
+  height: 30px !important;
+  border: 1px solid var(--om-border-strong) !important;
+  border-radius: 10px !important;
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  box-shadow: none !important;
+}
+
+.composer-toolbar #loc-toggle:hover,
+.composer-toolbar #mic:hover,
+.composer-toolbar .om-chip:hover,
+.composer-toolbar #om-both-start:hover,
+.composer-toolbar .om-refresh:hover,
+.composer-toolbar #toolhub-chip:hover,
+.intent-toolhub-btn:hover {
+  background: var(--om-surface-3) !important;
+  border-color: var(--om-muted) !important;
+}
+
+.om-chip.om-on,
+.composer-toolbar .om-chip.om-on {
+  background: var(--om-ok-bg) !important;
+  border-color: var(--om-ok-border) !important;
+  color: var(--om-ok-ink) !important;
+}
+
+.om-chip.om-on i {
+  background: #22c55e !important;
+}
+
+.loc-t i {
+  background: var(--om-subtle) !important;
+}
+
+.loc-t.on {
+  background: var(--om-ok-bg) !important;
+  border-color: var(--om-ok-border) !important;
+  color: var(--om-ok-ink) !important;
+}
+
+.loc-t.on i {
+  background: #22c55e !important;
+}
+
+.loc-t.ping i {
+  background: #f59e0b !important;
+}
+
+.loc-t.err {
+  background: var(--om-err-bg) !important;
+  border-color: var(--om-err-border) !important;
+  color: var(--om-err-ink) !important;
+}
+
+.loc-t.err i {
+  background: #ef4444 !important;
+}
+
+.intent-mode-switch {
+  border: 1px solid var(--om-border-strong) !important;
+  border-radius: 10px !important;
+  background: var(--om-surface-2) !important;
+}
+
+.intent-mode-switch button {
+  color: var(--om-muted) !important;
+  border-radius: 8px !important;
+}
+
+.intent-mode-switch button:hover {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+.intent-mode-switch button[aria-pressed="true"] {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  box-shadow: none !important;
+}
+
+/* Tool Hub 弹出卡片 & 翻译/文件预览条 */
+.toolhub-popover,
+#tr-tray,
+#fp-tray {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: var(--om-shadow-lg) !important;
+}
+
+.toolhub-pop-head,
+.tr-bh {
+  background: var(--om-surface-2) !important;
+  border-bottom: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.toolhub-pop-head strong,
+.toolhub-row span,
+.tr-h b {
+  color: var(--om-ink) !important;
+}
+
+.toolhub-quick-row,
+.tr-blk {
+  border-color: var(--om-border) !important;
+}
+
+.toolhub-quick-btn,
+.toolhub-row,
+.tr-seg,
+.tr-b,
+#tr-x {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.toolhub-quick-btn.on,
+.tr-seg button.on,
+.tr-b.pri {
+  background: var(--om-btn-primary-bg) !important;
+  border-color: var(--om-btn-primary-border) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+.toolhub-row em {
+  color: var(--om-muted) !important;
+}
+
+.toolhub-row em.ok {
+  color: var(--om-ok-ink) !important;
+}
+
+#tobottom {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  box-shadow: var(--om-shadow) !important;
+}
+
+/* ==================== + 添加到对话弹窗 & 连接器 & 全部模态框（对齐设置风格） ==================== */
+#attach-mask,
+#connector-mask,
+#settings-mask,
+#sum-mask,
+#kb-mask,
+#rt-mask,
+#rt-line-mask,
+#nb-mask,
+#tk-mask,
+#hard-mask {
+  background: var(--om-backdrop) !important;
+  backdrop-filter: blur(6px) !important;
+}
+
+#attach-sheet,
+#connector-card,
+#settings-mask .settings-card,
+#sum-card,
+#kb-card,
+#rt-card,
+#rt-line-card,
+#nb-card,
+#tk-mask .tk-card,
+#hard-mask .hard-card {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: var(--om-shadow-lg) !important;
+}
+
+.attach-grip {
+  background: var(--om-border-strong) !important;
+}
+
+.attach-head,
+#settings-mask .settings-head,
+#sum-card .sh,
+#sum-card .sf,
+#kb-card header,
+#rt-card header,
+#rt-line-card header,
+#nb-card header,
+.tk-h {
+  border-color: var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.sheet-close,
+.settings-close,
+.preview-close,
+#kb-card .kb-x,
+#rt-card .rt-x,
+#rt-line-card .rt-x,
+#nb-card .rt-x,
+.tk-x,
+#sum-x {
+  background: var(--om-surface-2) !important;
+  color: var(--om-muted) !important;
+  border: 1px solid var(--om-border) !important;
+  box-shadow: none !important;
+}
+
+.sheet-close:hover,
+.settings-close:hover,
+.preview-close:hover,
+#kb-card .kb-x:hover,
+#rt-card .rt-x:hover,
+#rt-line-card .rt-x:hover,
+#nb-card .rt-x:hover,
+.tk-x:hover,
+#sum-x:hover {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+/* 「添加到对话」内容区：只作用于此弹窗，不污染其他页面组件 */
+#attach-sheet {
+  width: min(620px, 100%) !important;
+  max-height: min(84dvh, 780px) !important;
+  padding: 14px 20px calc(18px + env(safe-area-inset-bottom)) !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+}
+
+#attach-sheet .attach-head {
+  min-height: 44px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--om-border);
+  font-size: 16px;
+  font-weight: 650;
+}
+
+#attach-sheet .media-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+
+#attach-sheet .media-tile {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-items: center;
+  gap: 2px 11px;
+  min-height: 68px;
+  padding: 12px;
+  border: 1px solid var(--om-border);
+  border-radius: 14px;
+  background: var(--om-surface-2);
+  color: var(--om-ink);
+  text-align: left;
+  box-shadow: none;
+  transition: background .16s ease, border-color .16s ease;
+}
+
+#attach-sheet .media-tile:hover {
+  background: var(--om-surface-3);
+  border-color: var(--om-border-strong);
+  box-shadow: none;
+}
+
+#attach-sheet .media-tile > span {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--om-surface-3);
+  color: var(--om-ink);
+  font-size: 16px;
+}
+
+#attach-sheet .media-tile b {
+  align-self: end;
+  color: var(--om-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+#attach-sheet .media-tile small {
+  align-self: start;
+  width: auto;
+  padding: 0;
+  color: var(--om-muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+#attach-sheet .sheet-list {
+  display: grid;
+  gap: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--om-border);
+}
+
+#attach-sheet .sheet-list button {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: 10px;
+  align-items: center;
+  min-height: 54px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--om-ink);
+  text-align: left;
+  box-shadow: none;
+  transition: background .16s ease;
+}
+
+#attach-sheet .sheet-list button:hover {
+  background: var(--om-surface-2);
+  color: var(--om-ink);
+  box-shadow: none;
+}
+
+#attach-sheet .sheet-list button > span {
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--om-surface-2);
+  color: var(--om-muted);
+  font-size: 15px;
+}
+
+#attach-sheet .sheet-list button b {
+  align-self: end;
+  color: var(--om-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#attach-sheet .sheet-list button small {
+  align-self: start;
+  margin-top: 2px;
+  color: var(--om-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+#attach-sheet .create-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--om-border);
+}
+
+#attach-sheet .create-grid button {
+  display: flex;
+  min-width: 0;
+  min-height: 66px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 5px;
+  border: 1px solid var(--om-border);
+  border-radius: 11px;
+  background: var(--om-surface-2);
+  color: var(--om-ink);
+  font-size: 11px;
+  font-weight: 550;
+  box-shadow: none;
+  transition: background .16s ease, border-color .16s ease;
+}
+
+#attach-sheet .create-grid button:hover {
+  background: var(--om-surface-3);
+  border-color: var(--om-border-strong);
+  color: var(--om-ink);
+  box-shadow: none;
+}
+
+#attach-sheet .create-grid button > span {
+  color: var(--om-muted);
+  font-size: 17px;
+  line-height: 1;
+}
+
+#attach-sheet .create-grid.flash {
+  outline: 2px solid var(--om-border-strong);
+}
+
+@media (max-width: 560px) {
+  #attach-sheet {
+    padding: 12px 14px calc(16px + env(safe-area-inset-bottom)) !important;
+  }
+
+  #attach-sheet .create-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+#connector-items button {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+#connector-items button:hover {
+  background: var(--om-surface-3) !important;
+  border-color: var(--om-muted) !important;
+  color: var(--om-ink) !important;
+}
+
+.connector-copy,
+#connector-items em,
+#connector-items .conn-group small {
+  color: var(--om-muted) !important;
+}
+
+.connector-items .conn-group,
+#atg-opts label {
+  color: var(--om-ink) !important;
+}
+
+#atg-opts {
+  border-top: 1px solid var(--om-border) !important;
+}
+
+#atg-opts input {
+  accent-color: var(--om-ink) !important;
+}
+
+/* 设置面板内部细节 */
+.settings-row {
+  border-bottom-color: var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.settings-row:hover {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+.settings-row small,
+.settings-row .arrow,
+.settings-subtitle,
+.settings-note {
+  color: var(--om-muted) !important;
+}
+
+.settings-control {
+  color: var(--om-ink) !important;
+}
+
+.settings-control select,
+.settings-token-value {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.settings-token-section {
+  border-color: var(--om-border) !important;
+  background: var(--om-surface-2) !important;
+}
+
+.settings-toggle {
+  background: var(--om-surface-3) !important;
+}
+
+.settings-toggle.on {
+  background: #22c55e !important;
+}
+
+/* 知识库 / 定时任务 / 热榜 / 路线 / 天气 / 信息查询 弹窗统一表面 */
+#kb-bar input[type=search],
+#kb-add input,
+#kb-add textarea,
+#kb-add select,
+.tk-form input,
+.tk-form select,
+.tk-form textarea,
+.rt-row input,
+#nb-body .rt-row input,
+.inf-bar input,
+.hard-ta {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+#kb-bar button,
+#kb-add button,
+.kb-it button,
+.tk-chips button,
+.tk-btns button,
+.tk-actions .sec,
+.hot-tabs button,
+.hot-cats button,
+#rt-body button,
+#nb-body button,
+.inf-bar button,
+.inf-go,
+.inf-tabs button,
+.inf-chips a,
+.hard-btns button {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+#kb-bar button.on,
+.hot-tabs button.on,
+.hot-cats button.on,
+#rt-body button.on,
+#nb-body button.on,
+.inf-bar button.pri,
+.inf-tabs button.on,
+.hard-btns button.pri,
+.tk-actions button:not(.sec) {
+  background: var(--om-btn-primary-bg) !important;
+  border-color: var(--om-btn-primary-border) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+.kb-it,
+.tk-item,
+.tk-res,
+.rt-r,
+.rt-cand,
+.rt-ex,
+.inf-blk,
+.inf-day,
+.inf-li,
+.hot-li,
+.hard-sug,
+#kb-wrap > summary {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.kb-it p,
+.tk-meta,
+.tk-hint,
+.rt-note,
+.rt-s,
+.rt-cand small,
+.inf-sub,
+.inf-meta,
+.inf-tip,
+.inf-src,
+.hard-step {
+  color: var(--om-muted) !important;
+}
+
+#kb-count,
+.rt-dist,
+.rt-v em,
+.inf-now b,
+.inf-blk h4,
+.inf-sec {
+  color: var(--om-ink) !important;
+}
+
+.rt-nav, .rt-go, .api-link, a.map-nav-btn {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+.om-cand {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.om-cand small, .om-note, .om-near-s, .om-alt {
+  color: var(--om-muted) !important;
+}
+
+.om-gps,
+.om-chip:not(.om-on) {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.om-row { border-top-color: var(--om-border) !important; }
+.om-meta { color: var(--om-ok-ink) !important; }
+.om-ph .om-meta { color: var(--om-muted) !important; }
+
+/* 右侧文件预览区 */
+#preview-pane {
+  background: var(--om-surface) !important;
+  border-left: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+.preview-head,
+#art-bar,
+.preview-actions,
+.mm-dl {
+  background: var(--om-surface) !important;
+  border-color: var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.art-tabs {
+  background: var(--om-surface-2) !important;
+}
+
+.art-tab {
+  color: var(--om-muted) !important;
+}
+
+.art-tab.on {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+.art-chip,
+.art-ver,
+.art-mini {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.art-chip.on {
+  background: var(--om-btn-primary-bg) !important;
+  border-color: var(--om-btn-primary-border) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+.art-md,
+.art-table-wrap,
+.preview-text {
+  background: var(--om-bg) !important;
+  color: var(--om-ink) !important;
+}
+
+.art-md h1, .art-md h2, .art-md h3 {
+  color: var(--om-ink) !important;
+}
+
+.preview-download,
+.preview-head-download {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+#msel-bar,
+#msel-exp {
+  background: var(--om-surface) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+#msel-bar button,
+#msel-exp button {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+#msel-bar .ms-done {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+/* ==================== 开发台（统一顶栏按钮尺寸/颜色，修掉关闭键重叠，全系统色跟随） ==================== */
+#wb {
+  background: var(--om-bg) !important;
+  color: var(--om-ink) !important;
+  color-scheme: dark !important;
+}
+
+#wb-bar {
+  min-height: 48px !important;
+  height: 48px !important;
+  max-height: 48px !important;
+  padding: 0 12px !important;
+  gap: 6px !important;
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border-bottom: 1px solid var(--om-border) !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none !important;
+}
+
+#wb-bar::-webkit-scrollbar {
+  display: none !important;
+}
+
+#wb-bar > * {
+  flex: 0 0 auto !important;
+}
+
+#wb-bar .sp {
+  flex: 1 1 auto !important;
+}
+
+#wb-bar strong {
+  color: var(--om-ink) !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+}
+
+#wb-bar #wb-file {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-muted) !important;
+  padding: 4px 8px !important;
+  border-radius: 7px !important;
+  font-size: 11px !important;
+}
+
+#wb-bar #wb-branch,
+#wb-bar #wb-state {
+  color: var(--om-muted) !important;
+  font-size: 11px !important;
+}
+
+#wb-bar #wb-state.warn {
+  color: var(--om-warn-ink) !important;
+}
+
+/* 顶栏按钮与项目下拉完全统一为 32px 中性控件 */
+#wb-bar select,
+#wb-bar #wb-project {
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  padding: 0 8px !important;
+  border-radius: 8px !important;
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  font-size: 12px !important;
+  font-weight: 550 !important;
+}
+
+#wb-bar button {
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  box-sizing: border-box !important;
+  padding: 0 10px !important;
+  border-radius: 8px !important;
+  border: 1px solid var(--om-border-strong) !important;
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  font-size: 12px !important;
+  font-weight: 550 !important;
+  line-height: 1 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  white-space: nowrap !important;
+  box-shadow: none !important;
+  margin: 0 !important;
+}
+
+#wb-bar button:hover {
+  background: var(--om-surface-3) !important;
+  border-color: var(--om-muted) !important;
+  color: var(--om-ink) !important;
+}
+
+#wb-bar #wb-save {
+  background: var(--om-btn-primary-bg) !important;
+  border-color: var(--om-btn-primary-border) !important;
+  color: var(--om-btn-primary-ink) !important;
+  font-weight: 650 !important;
+}
+
+#wb-bar #wb-save:hover {
+  background: var(--accent-strong) !important;
+}
+
+#wb-bar #wb-push,
+#wb-bar #wb-deploy,
+#wb-bar #wb-both,
+#wb-bar #wb-local-preview,
+#wb-bar #wb-reload,
+#wb-bar #wb-open-logs,
+#wb-bar #wb-ci,
+#wb-bar #wb-complete,
+#wb-bar #wb-lint,
+#wb-bar #wb-new-branch,
+#wb-bar #wb-branch-preview {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+#wb-bar #wb-discard {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-err-border) !important;
+  color: var(--om-err-ink) !important;
+}
+
+#wb-bar #wb-discard:hover {
+  background: var(--om-err-bg) !important;
+}
+
+/* 彻底取消 position: fixed，杜绝挡住「重新读取」按钮 */
+#wb-bar #wb-close {
+  position: static !important;
+  top: auto !important;
+  right: auto !important;
+  z-index: auto !important;
+  width: 32px !important;
+  min-width: 32px !important;
+  max-width: 32px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  max-height: 32px !important;
+  padding: 0 !important;
+  border-radius: 8px !important;
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-muted) !important;
+  font-size: 16px !important;
+  box-shadow: none !important;
+}
+
+#wb-bar #wb-close:hover {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+@media (max-width: 1100px) {
+  #wb-bar {
+    padding: 0 10px !important;
+  }
+  #wb-bar .sp {
+    display: none !important;
+  }
+  #wb-bar #wb-file {
+    display: none !important;
+  }
+}
+
+/* 开发台三栏主体与底部运行日志 */
+#wb-studio-tabs {
+  background: var(--om-surface) !important;
+  border-bottom: 1px solid var(--om-border) !important;
+}
+
+#wb-studio-tabs button {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-muted) !important;
+  box-shadow: none !important;
+}
+
+#wb-studio-tabs button[aria-pressed="true"] {
+  background: var(--om-btn-primary-bg) !important;
+  border-color: var(--om-btn-primary-border) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+#wb-main {
+  background: var(--om-bg) !important;
+}
+
+#wb-chat {
+  background: var(--om-bg) !important;
+  border-right: 1px solid var(--om-border) !important;
+}
+
+.wb-studio-panel-head {
+  background: var(--om-surface) !important;
+  border-bottom: 1px solid var(--om-border) !important;
+}
+
+.wb-studio-panel-head strong { color: var(--om-ink) !important; }
+.wb-studio-panel-head span { color: var(--om-muted) !important; }
+
+#wb-chat #msgs {
+  background: var(--om-bg) !important;
+}
+
+#wb-chat #comp {
+  background: var(--om-bg) !important;
+  border-top: 1px solid var(--om-border) !important;
+}
+
+#wb-left,
+#wb-files,
+#wb-editor,
+#wb-editor textarea {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border-color: var(--om-border) !important;
+}
+
+.wb-files-head,
+#wb-change-details summary,
+#wb-version-details summary,
+.wb-change-path {
+  color: var(--om-ink) !important;
+}
+
+#wb-file-search {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+#wb-file-list button {
+  color: var(--om-muted) !important;
+}
+
+#wb-file-list button:hover,
+#wb-file-list button.on {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+}
+
+#wb-change-details,
+#wb-version-details,
+.wb-change-row,
+.wb-version-row {
+  border-color: var(--om-border) !important;
+}
+
+.wb-change-meta,
+#wb-change-list,
+#wb-version-list,
+.wb-file-diff {
+  color: var(--om-muted) !important;
+}
+
+.wb-file-diff pre {
+  background: var(--om-code-bg) !important;
+  color: var(--om-code-ink) !important;
+  border: 1px solid var(--om-code-border) !important;
+}
+
+#wb-right {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border-left: 1px solid var(--om-border) !important;
+}
+
+#wb-right .wb-rhead,
+.wb-rhead {
+  background: var(--om-surface) !important;
+  border-bottom: 1px solid var(--om-border) !important;
+}
+
+#wb-right .wb-tab,
+.wb-tab {
+  color: var(--om-muted) !important;
+  border-color: transparent !important;
+  background: transparent !important;
+}
+
+#wb-right .wb-tab.on,
+.wb-tab.on {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.wb-rhead .wb-mini {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.wb-pane,
+#wb-res,
+#wb-trace,
+#wb-artifacts {
+  background: var(--om-bg) !important;
+  color: var(--om-ink) !important;
+}
+
+.wb-studio-card,
+.wb-art-row {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+.wb-studio-card-head strong,
+.wb-trace-row b,
+.wb-art-meta b { color: var(--om-ink) !important; }
+
+.wb-studio-card-head span,
+.wb-trace-row small,
+.wb-trace-row p,
+.wb-art-meta small { color: var(--om-muted) !important; }
+
+.wb-trace-row { border-top-color: var(--om-border) !important; }
+.wb-trace-stage { background: var(--om-surface-2) !important; color: var(--om-muted) !important; }
+.wb-trace-stage.on { background: var(--om-info-bg) !important; color: var(--om-info-ink) !important; }
+.wb-trace-stage.ok { background: var(--om-ok-bg) !important; color: var(--om-ok-ink) !important; }
+.wb-trace-details summary { color: var(--om-link) !important; }
+
+#wb-term,
+#wb-runlogs,
+#wb-terminal,
+#wb-terminal-output {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border-color: var(--om-border) !important;
+}
+
+#wb-runlogs > summary,
+.wb-runlogs-title,
+.wb-terminal-head {
+  background: var(--om-surface-2) !important;
+  border: 1px solid var(--om-border) !important;
+  color: var(--om-ink) !important;
+}
+
+#wb-runlogs .wb-logbox {
+  background: var(--om-surface-2) !important;
+  border-color: var(--om-border-strong) !important;
+}
+
+#wb-runlogs .wb-logtitle {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+#wb-runlogs pre {
+  color: var(--om-text) !important;
+}
+
+#wb-lint-panel {
+  background: var(--om-surface) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+#wb-lint-panel button {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+/* ==================== 登录页统一中性卡片 ==================== */
+#auth-mask {
+  background: var(--om-bg) !important;
+}
+
+#auth-card {
+  background: var(--om-surface) !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+  box-shadow: var(--om-shadow-lg) !important;
+}
+
+.auth-mark {
+  background: var(--om-surface-3) !important;
+  color: var(--om-ink) !important;
+}
+
+.auth-sub, .auth-switch {
+  color: var(--om-muted) !important;
+}
+
+.auth-switch button {
+  color: var(--om-link) !important;
+}
+
+#auth-card .auth-field {
+  background: #242428 !important;
+  border: 1px solid var(--om-border-strong) !important;
+  color: var(--om-ink) !important;
+}
+
+.auth-actions button:not(.sec) {
+  background: var(--om-btn-primary-bg) !important;
+  color: var(--om-btn-primary-ink) !important;
+}
+
+.auth-actions button.sec {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border: 1px solid var(--om-border-strong) !important;
+}
+
+/* Workbench connection and branch labels remain fully readable; the toolbar scrolls horizontally on narrow screens. */
+#wb-bar #wb-branch,
+#wb-bar #wb-github-state,
+#wb-bar #wb-state {
+  max-width: none !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+  white-space: nowrap !important;
+  flex: 0 0 auto !important;
+}
+#wb-bar #wb-github-state {
+  color: var(--om-muted) !important;
+  font-size: 11px !important;
+}
+
+
+/* The local editor preview identity stays visible without widening the canvas toolbar. */
+#wb-preview-source {
+  min-width: 0;
+  max-width: min(46vw, 480px);
+  flex: 1 1 180px;
+  overflow: hidden;
+  color: var(--om-muted) !important;
+  font-size: 10px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* On narrow screens only, constrain the branch identifier; keep connection and run state labels readable. */
+@media (max-width: 820px) {
+  #wb-bar #wb-branch {
+    max-width: min(24vw, 180px) !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    flex: 0 1 auto !important;
+  }
+}
+
+
+/* ==================== Semantic UI colors: one token set for chat and Workbench ==================== */
+button:disabled,
+[role="button"][aria-disabled="true"] {
+  opacity: 1 !important;
+  filter: none !important;
+  cursor: not-allowed !important;
+}
+
+#intent-mode-switch [data-exec-mode="direct"][aria-pressed="true"] {
+  background: var(--om-info-bg) !important;
+  color: var(--om-info-ink) !important;
+  border: 1px solid var(--om-info-border) !important;
+  box-shadow: none !important;
+}
+#intent-mode-switch [data-exec-mode="plan"][aria-pressed="true"] {
+  background: var(--om-plan-bg) !important;
+  color: var(--om-plan-ink) !important;
+  border: 1px solid var(--om-plan-border) !important;
+  box-shadow: none !important;
+}
+#intent-mode-switch #agent-mode-toggle[aria-pressed="true"] {
+  background: var(--om-ok-bg) !important;
+  color: var(--om-ok-ink) !important;
+  border: 1px solid var(--om-ok-border) !important;
+  box-shadow: none !important;
+}
+.route-btns button:nth-child(1) {
+  background: var(--om-info-bg) !important;
+  color: var(--om-info-ink) !important;
+  border-color: var(--om-info-border) !important;
+}
+.route-btns button:nth-child(2) {
+  background: var(--om-plan-bg) !important;
+  color: var(--om-plan-ink) !important;
+  border-color: var(--om-plan-border) !important;
+}
+.route-btns button:nth-child(3) {
+  background: var(--om-ok-bg) !important;
+  color: var(--om-ok-ink) !important;
+  border-color: var(--om-ok-border) !important;
+}
+
+.dispatch-receipt-status[data-state="success"],
+.dispatch-receipt-conclusion[data-state="success"],
+.dispatch-receipt-conclusion[data-state="passed"],
+.dispatch-receipt-conclusion[data-state="completed"] {
+  color: var(--om-ok-ink) !important;
+}
+.dispatch-receipt-status[data-state="failure"],
+.dispatch-receipt-status[data-state="failed"],
+.dispatch-receipt-conclusion[data-state="failure"],
+.dispatch-receipt-conclusion[data-state="failed"] {
+  color: var(--om-err-ink) !important;
+}
+.dispatch-receipt-status[data-state="queued"],
+.dispatch-receipt-status[data-state="running"],
+.dispatch-receipt-conclusion[data-state="pending"],
+.dispatch-receipt-conclusion[data-state="in_progress"] {
+  color: var(--om-info-ink) !important;
+}
+.dispatch-receipt-conclusion[data-state="warning"],
+.dispatch-receipt-conclusion[data-state="cancelled"],
+.dispatch-receipt-conclusion[data-state="skipped"] {
+  color: var(--om-warn-ink) !important;
+}
+
+/* Runner terminal: job/step prefixes become collapsible groups; each log line keeps its own semantic color. */
+#runner-terminal-page {
+  background: var(--om-bg) !important;
+  color: var(--om-ink) !important;
+}
+#runner-terminal-toolbar {
+  background: var(--om-surface) !important;
+  border-color: var(--om-border) !important;
+}
+#runner-terminal-toolbar button {
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  border-color: var(--om-border-strong) !important;
+}
+#runner-terminal-toolbar small { color: var(--om-muted) !important; }
+#runner-terminal-toolbar code,
+#runner-terminal-toolbar strong,
+#wb-terminal-status { color: var(--om-text) !important; }
+#runner-terminal-toolbar a { color: var(--om-link) !important; }
+#wb-terminal-output {
+  display: block !important;
+  width: 100%;
+  min-width: 0;
+  overflow: auto !important;
+  white-space: normal !important;
+  background: var(--om-code-bg) !important;
+  color: var(--om-code-ink) !important;
+  border-color: var(--om-code-border) !important;
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+}
+.runner-log-group {
+  margin: 0 0 5px;
+  border: 1px solid var(--om-border);
+  border-radius: 6px;
+  background: var(--om-surface);
+}
+.runner-log-prefix {
+  position: sticky;
+  top: 0;
+  padding: 5px 9px;
+  color: var(--om-info-ink);
+  background: var(--om-info-bg);
+  border-bottom: 1px solid var(--om-info-border);
+  cursor: pointer;
+  font: 650 11px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.runner-log-lines { padding: 2px 0; }
+.runner-log-line {
+  display: block;
+  padding: 2px 9px;
+  color: var(--om-code-ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 3px solid transparent;
+}
+.runner-log-line[data-level="info"] { border-left-color: var(--om-info-border); }
+.runner-log-line[data-level="success"] {
+  color: var(--om-ok-ink);
+  background: var(--om-ok-bg);
+  border-left-color: var(--om-ok-border);
+}
+.runner-log-line[data-level="warn"] {
+  color: var(--om-warn-ink);
+  background: var(--om-warn-bg);
+  border-left-color: var(--om-warn-border);
+}
+.runner-log-line[data-level="error"] {
+  color: var(--om-err-ink);
+  background: var(--om-err-bg);
+  border-left-color: var(--om-err-border);
+}
+
+/* Diff lines fill the row, not just the glyph run. */
+.wb-file-diff pre {
+  display: block;
+  width: 100%;
+  min-width: 100%;
+  box-sizing: border-box;
+  overflow: auto;
+  white-space: pre;
+  background: var(--om-code-bg) !important;
+  color: var(--om-code-ink) !important;
+}
+.wb-file-diff pre > span {
+  display: block;
+  width: 100%;
+  min-width: max-content;
+  box-sizing: border-box;
+  padding: 1px 8px;
+}
+.wb-file-diff pre > span.wb-diff-add {
+  color: var(--om-ok-ink);
+  background: var(--om-ok-bg);
+}
+.wb-file-diff pre > span.wb-diff-del {
+  color: var(--om-err-ink);
+  background: var(--om-err-bg);
+}
+.wb-file-diff pre > span.wb-diff-meta {
+  color: var(--om-info-ink);
+  background: var(--om-info-bg);
+  border-bottom: 1px solid var(--om-info-border);
+}

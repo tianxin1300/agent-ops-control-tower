@@ -1,0 +1,379 @@
+name: code-auto-debug-cloudflare-e2e
+
+on:
+  push:
+    branches:
+      - 'e2e/code-auto-debug/**'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  checks: write
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: code-auto-debug-cloudflare-e2e-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  installation-freeze-status:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE != 'false' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report frozen installation state
+        shell: bash
+        run: |
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE"
+          echo "Dependency installation and install-dependent verification are intentionally disabled."
+          echo "No package, browser, or system dependency installation was attempted."
+          echo "BLOCKED_BY_GLOBAL_INSTALLATION_FREEZE" >> "$GITHUB_STEP_SUMMARY"
+  real-worker-auto-debug:
+    if: ${{ vars.GLOBAL_INSTALLATION_FREEZE == 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout isolated E2E branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Restore prepared Wrangler environment
+        uses: ./.github/actions/installation-cache
+        with:
+          wrangler: "true"
+
+      - name: Validate isolated E2E scripts
+        run: |
+          node --check tests/code-auto-debug-cloudflare-e2e.mjs
+          node --check tests/code-auto-debug-e2e-wrapper.mjs
+
+      - name: Validate preview credentials
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPENROUTER_KEYS: ${{ secrets.PR60_PREVIEW_OPENROUTER_KEYS }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Missing CLOUDFLARE_API_TOKEN"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::Missing CLOUDFLARE_ACCOUNT_ID"; exit 1; }
+          test -n "$OPENROUTER_KEYS" || { echo "::error::Missing PR60_PREVIEW_OPENROUTER_KEYS"; exit 1; }
+
+      - name: Provision isolated Worker and Durable Objects
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPENROUTER_KEYS: ${{ secrets.PR60_PREVIEW_OPENROUTER_KEYS }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TEST_USER: code-auto-debug-e2e-${{ github.run_id }}
+          CODE_BASE_BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          WORKER_NAME="openmanus-code-auto-debug-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          WORKER_TEST_TOKEN="$(openssl rand -hex 32)"
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          export SECRET_CANARY
+          # Reuse the unique canary as the isolated bootstrap secret so the real credential is scanned.
+          BOOTSTRAP_SECRET="$SECRET_CANARY"
+          echo "::add-mask::$WORKER_TEST_TOKEN"
+          echo "::add-mask::$BOOTSTRAP_SECRET"
+          export WORKER_TEST_TOKEN BOOTSTRAP_SECRET
+          echo "SECRET_CANARY=$SECRET_CANARY" >> "$GITHUB_ENV"
+          echo "WORKER_NAME=$WORKER_NAME" >> "$GITHUB_ENV"
+          echo "WORKER_TEST_TOKEN=$WORKER_TEST_TOKEN" >> "$GITHUB_ENV"
+          echo "BOOTSTRAP_SECRET=$BOOTSTRAP_SECRET" >> "$GITHUB_ENV"
+          echo "TEST_USER=$TEST_USER" >> "$GITHUB_ENV"
+          echo "CODE_BASE_BRANCH=$CODE_BASE_BRANCH" >> "$GITHUB_ENV"
+          echo "DO_PROVISIONED=false" >> "$GITHUB_ENV"
+
+          cat > wrangler.code-auto-debug-e2e.toml <<EOF
+          name = "$WORKER_NAME"
+          main = "tests/code-auto-debug-e2e-wrapper.mjs"
+          compatibility_date = "2025-01-01"
+          workers_dev = true
+
+          [vars]
+          CODE_OWNER = "$TEST_USER"
+          CODE_REPOS = "$GITHUB_REPOSITORY"
+          CODE_BASE_BRANCH = "$CODE_BASE_BRANCH"
+
+          [[durable_objects.bindings]]
+          name = "CODE_CLAIMS"
+          class_name = "CodeClaimDO"
+
+          [[durable_objects.bindings]]
+          name = "TEST_KV"
+          class_name = "E2EKV"
+
+          [[durable_objects.bindings]]
+          name = "CODE_RUNNER"
+          class_name = "CodeRunnerDO"
+
+          [[migrations]]
+          tag = "code-auto-debug-e2e-v1"
+          new_sqlite_classes = ["CodeClaimDO", "CodeRunnerDO", "E2EKV"]
+          EOF
+
+          set +e
+          ./node_modules/.bin/wrangler deploy --config wrangler.code-auto-debug-e2e.toml > /tmp/code-auto-debug-worker-deploy.log 2>&1
+          DEPLOY_STATUS=$?
+          set -e
+          if [ "$DEPLOY_STATUS" -eq 0 ]; then echo "DO_PROVISIONED=true" >> "$GITHUB_ENV"; fi
+          if ! node scripts/secret-canary-scan.mjs --paths /tmp/code-auto-debug-worker-deploy.log; then
+            echo "::error::Initial Worker deploy output failed secret-canary inspection; captured output was withheld."
+            exit 1
+          fi
+          cat /tmp/code-auto-debug-worker-deploy.log
+          if [ "$DEPLOY_STATUS" -ne 0 ]; then exit "$DEPLOY_STATUS"; fi
+          put_secret() {
+            local config="$1" key="$2" value="$3"
+            local log_file="/tmp/wrangler-secret-${key}.log" status=1
+            for attempt in {1..30}; do
+              set +e
+              printf '%s' "$value" | ./node_modules/.bin/wrangler secret put "$key" --config "$config" > "$log_file" 2>&1
+              status=$?
+              set -e
+              if ! node scripts/secret-canary-scan.mjs --paths "$log_file"; then
+                echo "::error::Wrangler secret output failed canary inspection; captured output was withheld."
+                return 1
+              fi
+              if [ "$status" = "0" ]; then
+                cat "$log_file"
+                return 0
+              fi
+              if ! grep -Eq '10007|This Worker does not exist on your account' "$log_file"; then
+                cat "$log_file"
+                return "$status"
+              fi
+              echo "Cloudflare has not registered the Worker for secret upload yet (10007); retry $attempt/30."
+              sleep 2
+            done
+            cat "$log_file"
+            echo "::error::Worker secret endpoint did not become available after 30 attempts."
+            return 1
+          }
+          put_secret wrangler.code-auto-debug-e2e.toml GH_PAT "$GITHUB_TOKEN"
+          put_secret wrangler.code-auto-debug-e2e.toml OPENROUTER_KEYS "$OPENROUTER_KEYS"
+          put_secret wrangler.code-auto-debug-e2e.toml E2E_BOOTSTRAP_SECRET "$BOOTSTRAP_SECRET"
+          sleep 2
+          WORKER_URL="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' /tmp/code-auto-debug-worker-deploy.log | tail -n 1)"
+          test -n "$WORKER_URL" || { echo "::error::Could not determine isolated Worker URL"; exit 1; }
+          echo "WORKER_URL=$WORKER_URL" >> "$GITHUB_ENV"
+          echo "Isolated code-mode Worker deployed with Durable Object-backed test KV."
+
+      - name: Run real Worker failure injection, model repair and verification rerun
+        env:
+          WORKER_URL: ${{ env.WORKER_URL }}
+          WORKER_TEST_TOKEN: ${{ env.WORKER_TEST_TOKEN }}
+          BOOTSTRAP_SECRET: ${{ env.BOOTSTRAP_SECRET }}
+          TEST_USER: ${{ env.TEST_USER }}
+          CODE_BASE_BRANCH: ${{ env.CODE_BASE_BRANCH }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          E2E_REF_MANIFEST: ${{ runner.temp }}/code-auto-debug-refs-${{ github.run_id }}-${{ github.run_attempt }}.tsv
+        shell: bash
+        run: |
+          set -euo pipefail
+          E2E_OUTPUT=/tmp/secret-canary-e2e-output.log
+          set +e
+          node tests/code-auto-debug-cloudflare-e2e.mjs > "$E2E_OUTPUT" 2>&1
+          E2E_STATUS=$?
+          set -e
+          if ! node scripts/secret-canary-scan.mjs --paths "$E2E_OUTPUT"; then
+            echo "::error::E2E output failed secret-canary inspection; captured output was withheld."
+            exit 1
+          fi
+          cat "$E2E_OUTPUT"
+          exit "$E2E_STATUS"
+
+      - name: Clean task branch and isolated Cloudflare resources
+        if: always()
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "${WORKER_NAME:-}" ] && [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            CLEANUP_FAILED=0
+            CLEANUP_OUTPUT_UNSAFE=0
+            if [ "${DO_PROVISIONED:-false}" = "true" ]; then
+              cat > wrangler.code-auto-debug-cleanup.toml <<EOF
+          name = "$WORKER_NAME"
+          main = "tests/workbench-cloudflare-e2e-cleanup-worker.mjs"
+          compatibility_date = "2025-01-01"
+          workers_dev = true
+
+          [[migrations]]
+          tag = "code-auto-debug-e2e-v1"
+          new_sqlite_classes = ["CodeClaimDO", "CodeRunnerDO", "E2EKV"]
+
+          [[migrations]]
+          tag = "code-auto-debug-e2e-cleanup-v2"
+          deleted_classes = ["CodeClaimDO", "CodeRunnerDO", "E2EKV"]
+          EOF
+              set +e
+              ./node_modules/.bin/wrangler deploy --config wrangler.code-auto-debug-cleanup.toml > /tmp/code-auto-debug-cleanup.log 2>&1
+              CLEANUP_DEPLOY_STATUS=$?
+              set -e
+              if ! node scripts/secret-canary-scan.mjs --paths /tmp/code-auto-debug-cleanup.log; then
+                echo "::error::Cleanup deploy output failed secret-canary inspection; captured output was withheld."
+                CLEANUP_OUTPUT_UNSAFE=1
+              else
+                cat /tmp/code-auto-debug-cleanup.log
+              fi
+              if [ "$CLEANUP_DEPLOY_STATUS" -ne 0 ]; then
+                echo "::error::Durable Object cleanup migration failed; preserving the isolated Worker."
+                CLEANUP_FAILED=1
+              fi
+            fi
+            if [ "$CLEANUP_FAILED" = "0" ]; then
+              SCRIPT_STATUS="$(curl -sS -o /tmp/code-auto-debug-worker-check.json -w '%{http_code}' "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")"
+              if [ "$SCRIPT_STATUS" = "200" ]; then
+                curl -fsS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$WORKER_NAME" \
+                  -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+                  python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("success"), d.get("errors")'
+              elif [ "$SCRIPT_STATUS" != "404" ]; then
+                echo "::error::Could not verify isolated Worker before deletion (HTTP $SCRIPT_STATUS)"
+                CLEANUP_FAILED=1
+              fi
+            fi
+            rm -f wrangler.code-auto-debug-e2e.toml wrangler.code-auto-debug-cleanup.toml
+            if [ "$CLEANUP_OUTPUT_UNSAFE" != "0" ]; then CLEANUP_FAILED=1; fi
+            if [ "$CLEANUP_FAILED" != "0" ]; then exit 1; fi
+            echo "PASS: isolated Worker and all three Durable Objects cleanup completed."
+          fi
+
+      - name: Reclaim exact run-owned task refs
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          E2E_REF_MANIFEST: ${{ runner.temp }}/code-auto-debug-refs-${{ github.run_id }}-${{ github.run_attempt }}.tsv
+        with:
+          script: |
+            const fs = require('node:fs');
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repository = `${owner}/${repo}`;
+            const runKey = `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+            const failures = [];
+            const manifest = process.env.E2E_REF_MANIFEST;
+            const refs = new Map();
+            if (fs.existsSync(manifest)) {
+              for (const line of fs.readFileSync(manifest, 'utf8').split(/\r?\n/)) {
+                if (!line) continue;
+                const [branch, sha, recordedRun, workflowPath, baseRef, baseSha, purpose, consumer, ...extra] = line.split('\t');
+                if (
+                  extra.length ||
+                  !/^[0-9a-f]{40}$/i.test(sha || '') ||
+                  !/^[0-9a-f]{40}$/i.test(baseSha || '') ||
+                  recordedRun !== runKey ||
+                  workflowPath !== '.github/workflows/code-auto-debug-cloudflare-e2e.yml' ||
+                  !baseRef ||
+                  purpose !== 'automatic-repair and Workbench editor E2E' ||
+                  consumer !== 'isolated code-mode task'
+                ) {
+                  throw new Error('Malformed code-auto-debug E2E branch ownership record.');
+                }
+                refs.set(branch, { sha, baseRef, baseSha });
+              }
+            }
+
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            for (const [branch, record] of refs) {
+              if (!/^code\/[A-Za-z0-9._/-]+$/.test(branch)) {
+                failures.push(`${branch}: ref is outside the task branch namespace`);
+                continue;
+              }
+              if (openPRs.some(pr =>
+                (pr.head.repo?.full_name === repository && pr.head.ref === branch) ||
+                (pr.base.repo?.full_name === repository && pr.base.ref === branch)
+              )) {
+                failures.push(`${branch}: referenced by an open PR; retained`);
+                continue;
+              }
+              try {
+                const latest = await github.rest.repos.getBranch({ owner, repo, branch });
+                if (latest.data.commit.sha !== record.sha || latest.data.protected) {
+                  failures.push(`${branch}: tip changed or branch is protected; retained`);
+                  continue;
+                }
+                const ancestry = await github.rest.repos.compareCommits({
+                  owner, repo, base: record.baseSha, head: latest.data.commit.sha
+                });
+                if (!['ahead', 'identical'].includes(ancestry.data.status)) {
+                  failures.push(`${branch}: no longer descends from recorded base ${record.baseRef}@${record.baseSha}; retained`);
+                  continue;
+                }
+                await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+                core.info(`Deleted run-recorded task branch ${branch} at exact SHA ${record.sha}; owner run ${runKey}, base ${record.baseRef}@${record.baseSha}.`);
+              } catch (error) {
+                if (error.status === 404) core.info(`${branch} was already removed by the Worker discard flow.`);
+                else failures.push(`${branch}: ${error.message}`);
+              }
+            }
+
+            if (failures.length) {
+              for (const failure of failures) core.error(failure);
+              core.setFailed(`${failures.length} E2E ref cleanup operation(s) failed or were safely retained.`);
+            }
+
+  cleanup-e2e-trigger-ref:
+    name: Reclaim a newly-created disposable trigger branch
+    needs: real-worker-auto-debug
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Delete only this run's unchanged, unreferenced trigger ref
+        uses: actions/github-script@v7
+        with:
+          script: |
+            if (
+              context.eventName !== 'push' ||
+              context.payload.created !== true ||
+              !context.ref.startsWith('refs/heads/e2e/code-auto-debug/')
+            ) {
+              core.info('No newly-created disposable E2E trigger branch belongs to this run.');
+              return;
+            }
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repository = `${owner}/${repo}`;
+            const branch = context.ref.replace(/^refs\/heads\//, '');
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            if (openPRs.some(pr =>
+              (pr.head.repo?.full_name === repository && pr.head.ref === branch) ||
+              (pr.base.repo?.full_name === repository && pr.base.ref === branch)
+            )) {
+              core.setFailed(`${branch} is referenced by an open PR; retained.`);
+              return;
+            }
+
+            try {
+              const latest = await github.rest.repos.getBranch({ owner, repo, branch });
+              if (
+                latest.data.commit.sha !== context.sha ||
+                latest.data.protected ||
+                branch === 'main' ||
+                branch === context.payload.repository?.default_branch
+              ) {
+                core.setFailed(`${branch} changed or is protected; retained.`);
+                return;
+              }
+              await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+              core.info(`Deleted newly-created E2E trigger branch ${branch} at exact run SHA ${context.sha}.`);
+            } catch (error) {
+              if (error.status === 404) core.info(`${branch} was already removed.`);
+              else throw error;
+            }

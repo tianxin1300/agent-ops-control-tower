@@ -1,0 +1,438 @@
+name: workbench-github-write
+run-name: Workbench Git write · ${{ inputs.request_id }} · ${{ github.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Server-generated idempotency key
+        required: true
+        type: string
+      task_id:
+        description: Gateway-bound immutable Workbench task id
+        required: true
+        type: string
+      operation:
+        description: Authorized Git operation
+        required: true
+        type: string
+      repo:
+        description: Target repository (must equal this workflow repository)
+        required: true
+        type: string
+      branch:
+        description: Workbench branch
+        required: true
+        type: string
+      base_ref:
+        description: Base ref for branch creation, merge, or rollback
+        required: false
+        default: main
+        type: string
+      path:
+        description: Exact file path for update/delete
+        required: false
+        default: ""
+        type: string
+      content_b64:
+        description: UTF-8 file content encoded as base64 (update only)
+        required: false
+        default: ""
+        type: string
+      patch_b64:
+        description: Single-file unified diff encoded as base64 (patch only)
+        required: false
+        default: ""
+        type: string
+      expected_branch_sha:
+        description: Required branch head SHA for merge optimistic locking
+        required: false
+        default: ""
+        type: string
+      message:
+        description: Commit message
+        required: false
+        default: "Workbench change"
+        type: string
+      expected_head_sha:
+        description: Required optimistic-lock commit SHA
+        required: true
+        type: string
+      expected_blob_sha:
+        description: Required current file blob SHA for update/delete (empty only for create)
+        required: false
+        default: ""
+        type: string
+      commit_sha:
+        description: Commit SHA to revert (rollback only)
+        required: false
+        default: ""
+        type: string
+      expected_base_sha:
+        description: Required base ref SHA for PR creation/merge optimistic locking
+        required: false
+        default: ""
+        type: string
+      pr_title:
+        description: Pull request title for create_pr
+        required: false
+        default: ""
+        type: string
+      pr_body:
+        description: Pull request body for create_pr
+        required: false
+        default: ""
+        type: string
+      pr_number:
+        description: Existing pull request number for merge_pr
+        required: false
+        default: ""
+        type: string
+      approver:
+        description: Authenticated repository owner who explicitly approved this PR
+        required: false
+        default: ""
+        type: string
+      confirm_main_write:
+        description: Explicit one-operation confirmation for merge/rollback
+        required: false
+        default: ""
+        type: string
+      allowed_paths_json:
+        description: Server-validated task Manifest allowed_paths JSON array
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      request_id:
+        description: Server-generated negative-validation correlation id
+        required: true
+        type: string
+      operation:
+        description: Negative operation under validation
+        required: true
+        type: string
+      validation_only:
+        description: Must be true; reusable calls can only test denied operations
+        required: true
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: workbench-github-write-${{ inputs.request_id }}-${{ github.workflow_ref == format('{0}/.github/workflows/workbench-github-write.yml@refs/heads/main', github.repository) && 'target' || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate Workbench write request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Checkout trusted validator source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.workflow_ref == format('{0}/.github/workflows/workbench-github-write.yml@refs/heads/main', github.repository) && 'main' || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate request and task scope
+        if: ${{ github.workflow_ref == format('{0}/.github/workflows/workbench-github-write.yml@refs/heads/main', github.repository) }}
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          TASK_ID: ${{ inputs.task_id }}
+          TRIGGER_ACTOR: ${{ github.actor }}
+          OPERATION: ${{ inputs.operation }}
+          REPOSITORY: ${{ inputs.repo }}
+          CURRENT_REPOSITORY: ${{ github.repository }}
+          BRANCH: ${{ inputs.branch }}
+          BASE_REF: ${{ inputs.base_ref }}
+          PATH_VALUE: ${{ inputs.path }}
+          CONTENT_B64: ${{ inputs.content_b64 }}
+          PATCH_B64: ${{ inputs.patch_b64 }}
+          MESSAGE: ${{ inputs.message }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BRANCH_SHA: ${{ inputs.expected_branch_sha }}
+          EXPECTED_BLOB_SHA: ${{ inputs.expected_blob_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+          PR_TITLE: ${{ inputs.pr_title }}
+          PR_BODY: ${{ inputs.pr_body }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          APPROVER: ${{ inputs.approver }}
+          CONFIRM_MAIN_WRITE: ${{ inputs.confirm_main_write }}
+          ALLOWED_PATHS_JSON: ${{ inputs.allowed_paths_json }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/workbench-github-write-validate.py
+
+      - name: Reject reusable calls that are not validation-only
+        if: ${{ github.workflow_ref != format('{0}/.github/workflows/workbench-github-write.yml@refs/heads/main', github.repository) && inputs.validation_only != true }}
+        shell: bash
+        run: |
+          echo "Reusable Workbench workflow calls are validation-only." >&2
+          exit 1
+
+      - name: Validate negative operation in the reusable Target workflow Job
+        if: ${{ github.workflow_ref != format('{0}/.github/workflows/workbench-github-write.yml@refs/heads/main', github.repository) && inputs.validation_only == true }}
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          TASK_ID: task-negative-validation-0001
+          TRIGGER_ACTOR: github-actions[bot]
+          OPERATION: ${{ inputs.operation }}
+          REPOSITORY: ${{ github.repository }}
+          CURRENT_REPOSITORY: ${{ github.repository }}
+          BRANCH: code/negative-validation
+          BASE_REF: main
+          PATH_VALUE: README.md
+          CONTENT_B64: ""
+          PATCH_B64: ""
+          MESSAGE: Target workflow negative validation
+          EXPECTED_HEAD_SHA: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          EXPECTED_BRANCH_SHA: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          EXPECTED_BLOB_SHA: cccccccccccccccccccccccccccccccccccccccc
+          COMMIT_SHA: dddddddddddddddddddddddddddddddddddddddd
+          EXPECTED_BASE_SHA: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+          PR_TITLE: ""
+          PR_BODY: ""
+          PR_NUMBER: ""
+          APPROVER: ""
+          CONFIRM_MAIN_WRITE: ""
+          ALLOWED_PATHS_JSON: '["README.md"]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            merge_branch|rollback) ;;
+            *) echo "Only merge_branch and rollback negative cases are permitted." >&2; exit 1 ;;
+          esac
+          set +e
+          python3 scripts/workbench-github-write-validate.py >/tmp/workbench-negative-validator.log 2>&1
+          validator_status=$?
+          set -e
+          cat /tmp/workbench-negative-validator.log
+          if [ "$validator_status" -eq 0 ] || ! grep -Fq "Direct main mutation via merge_branch/rollback is forbidden" /tmp/workbench-negative-validator.log; then
+            echo "Target workflow did not reject $OPERATION at runtime." >&2
+            exit 1
+          fi
+          echo "TARGET_WORKFLOW_NEGATIVE_PASS: $OPERATION was rejected before the write job."
+
+  write:
+    name: Execute one authorized Workbench Git operation
+    needs: validate
+    if: ${{ github.workflow_ref == format('{0}/.github/workflows/workbench-github-write.yml@refs/heads/main', github.repository) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: read
+      id-token: write
+    steps:
+      - name: Checkout trusted repository scripts
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Execute Git operation with optimistic concurrency
+        id: write
+        env:
+          OPERATION: ${{ inputs.operation }}
+          BRANCH: ${{ inputs.branch }}
+          BASE_REF: ${{ inputs.base_ref }}
+          PATH_VALUE: ${{ inputs.path }}
+          CONTENT_B64: ${{ inputs.content_b64 }}
+          PATCH_B64: ${{ inputs.patch_b64 }}
+          MESSAGE: ${{ inputs.message }}
+          EXPECTED_HEAD_SHA: ${{ inputs.expected_head_sha }}
+          EXPECTED_BRANCH_SHA: ${{ inputs.expected_branch_sha }}
+          EXPECTED_BLOB_SHA: ${{ inputs.expected_blob_sha }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          EXPECTED_BASE_SHA: ${{ inputs.expected_base_sha }}
+          PR_TITLE: ${{ inputs.pr_title }}
+          PR_BODY: ${{ inputs.pr_body }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          APPROVER: ${{ inputs.approver }}
+          CONFIRM_MAIN_WRITE: ${{ inputs.confirm_main_write }}
+          ALLOWED_PATHS_JSON: ${{ inputs.allowed_paths_json }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          TASK_ID: ${{ inputs.task_id }}
+          REPOSITORY: ${{ inputs.repo }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GATEWAY_RUNNER_LOG_URL: https://openmanus-gateway.tianxinyuan881.workers.dev/api/code/runner/logs
+          RUNNER_LOG_WORKFLOW: workbench-github-write.yml
+          RUNNER_LOG_STEP: Execute Git operation with optimistic concurrency
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          exec > >(tee -a workbench-run.log) 2>&1
+          rm -f workbench-run.log.done runner-log-push.stderr
+          touch workbench-run.log
+          python3 scripts/runner-log-stream.py --file workbench-run.log --done-file workbench-run.log.done >runner-log-push.stderr 2>&1 &
+          LOG_PUSH_PID=$!
+          trap 'main_status=$?; touch workbench-run.log.done; if wait "$LOG_PUSH_PID"; then push_status=0; else push_status=$?; fi; if [ "$push_status" -ne 0 ]; then echo "Runner log stream failed; see runner-log-push.stderr"; exit "$push_status"; fi; exit "$main_status"' EXIT
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin
+          RESULT_SHA=""
+          CHANGED_PATHS="[]"
+          PR_NUMBER=""
+          PR_URL=""
+          MERGED="false"
+          case "$OPERATION" in
+            create_branch)
+              if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+                echo "Branch already exists; refusing to recreate it."
+                exit 1
+              fi
+              git fetch origin "$BASE_REF"
+              ACTUAL_BASE="$(git rev-parse "refs/remotes/origin/$BASE_REF")"
+              test "$ACTUAL_BASE" = "$EXPECTED_HEAD_SHA" || { echo "Base ref changed; refusing stale branch creation."; exit 1; }
+              git cat-file -e "$EXPECTED_HEAD_SHA^{commit}"
+              git push origin "$EXPECTED_HEAD_SHA:refs/heads/$BRANCH"
+              RESULT_SHA="$EXPECTED_HEAD_SHA"
+              ;;
+            update_file|patch_file|delete_file)
+              git fetch origin "$BRANCH"
+              git checkout --detach "refs/remotes/origin/$BRANCH"
+              ACTUAL_HEAD="$(git rev-parse HEAD)"
+              test "$ACTUAL_HEAD" = "$EXPECTED_HEAD_SHA" || { echo "Branch head changed; refusing stale write."; exit 1; }
+              if test -n "$EXPECTED_BLOB_SHA"; then
+                ACTUAL_BLOB="$(git rev-parse "HEAD:$PATH_VALUE" 2>/dev/null || true)"
+                test "$ACTUAL_BLOB" = "$EXPECTED_BLOB_SHA" || { echo "File blob changed; refusing stale write."; exit 1; }
+              else
+                test ! -e "$PATH_VALUE" || { echo "File already exists; refusing create-overwrite."; exit 1; }
+              fi
+              if test "$OPERATION" = "update_file"; then
+                mkdir -p "$(dirname "$PATH_VALUE")"
+                printf '%s' "$CONTENT_B64" | base64 --decode > "$PATH_VALUE"
+              elif test "$OPERATION" = "patch_file"; then
+                PATCH_FILE="$(mktemp)"
+                printf '%s' "$PATCH_B64" | base64 --decode > "$PATCH_FILE"
+                git apply --check "$PATCH_FILE"
+                git apply "$PATCH_FILE"
+                rm -f "$PATCH_FILE"
+              else
+                git rm -- "$PATH_VALUE"
+              fi
+              git add -- "$PATH_VALUE"
+              if git diff --cached --quiet; then
+                RESULT_SHA="$(git rev-parse HEAD)"
+              else
+                git commit -m "$MESSAGE"
+                git push origin HEAD:"refs/heads/$BRANCH"
+                RESULT_SHA="$(git rev-parse HEAD)"
+              fi
+              CHANGED_PATHS="$(python3 -c 'import json,os; print(json.dumps([os.environ["PATH_VALUE"]]))')"
+              ;;
+            delete_branch)
+              git fetch origin "$BRANCH"
+              ACTUAL_BRANCH="$(git rev-parse "refs/remotes/origin/$BRANCH")"
+              test "$ACTUAL_BRANCH" = "$EXPECTED_HEAD_SHA" || { echo "Branch head changed; refusing stale deletion."; exit 1; }
+              git push origin --delete "$BRANCH"
+              RESULT_SHA="$ACTUAL_BRANCH"
+              ;;
+            create_pr)
+              git fetch origin "$BASE_REF" "$BRANCH"
+              ACTUAL_BASE="$(git rev-parse "refs/remotes/origin/$BASE_REF")"
+              ACTUAL_HEAD="$(git rev-parse "refs/remotes/origin/$BRANCH")"
+              test "$ACTUAL_BASE" = "$EXPECTED_BASE_SHA" || { echo "Base ref changed; refusing stale PR creation."; exit 1; }
+              test "$ACTUAL_HEAD" = "$EXPECTED_HEAD_SHA" || { echo "Branch head changed; refusing stale PR creation."; exit 1; }
+              EXISTING_PR="$(GH_TOKEN="$GITHUB_TOKEN" gh pr list --state open --head "$BRANCH" --base "$BASE_REF" --json number,url,headRefOid --jq '.[0] // empty')"
+              if test -n "$EXISTING_PR"; then
+                EXISTING_HEAD="$(printf '%s' "$EXISTING_PR" | jq -r '.headRefOid // empty')"
+                test "$EXISTING_HEAD" = "$EXPECTED_HEAD_SHA" || { echo "An open PR already exists with a different head SHA."; exit 1; }
+                PR_NUMBER="$(printf '%s' "$EXISTING_PR" | jq -r '.number')"
+                PR_URL="$(printf '%s' "$EXISTING_PR" | jq -r '.url')"
+              else
+                PR_BODY="$(python3 -c 'import os; print(os.environ["PR_BODY"].replace("\\\\n", "\\n"))')"
+                GH_TOKEN="$GITHUB_TOKEN" gh pr create --head "$BRANCH" --base "$BASE_REF" --title "$PR_TITLE" --body "$PR_BODY"
+                PR_JSON="$(GH_TOKEN="$GITHUB_TOKEN" gh pr view "$BRANCH" --json number,url,headRefOid)"
+                PR_HEAD="$(printf '%s' "$PR_JSON" | jq -r '.headRefOid // empty')"
+                test "$PR_HEAD" = "$EXPECTED_HEAD_SHA" || { echo "Created PR does not point to the expected head SHA."; exit 1; }
+                PR_NUMBER="$(printf '%s' "$PR_JSON" | jq -r '.number')"
+                PR_URL="$(printf '%s' "$PR_JSON" | jq -r '.url')"
+              fi
+              RESULT_SHA="$ACTUAL_HEAD"
+              ;;
+            merge_pr)
+              test "$APPROVER" = "tianxin1300" || { echo "Only the repository owner may approve PR merge."; exit 1; }
+              test "$CONFIRM_MAIN_WRITE" = "yes" || { echo "Explicit owner confirmation is required."; exit 1; }
+              git fetch origin main "$BRANCH"
+              ACTUAL_BASE="$(git rev-parse refs/remotes/origin/main)"
+              ACTUAL_HEAD="$(git rev-parse "refs/remotes/origin/$BRANCH")"
+              test "$ACTUAL_BASE" = "$EXPECTED_BASE_SHA" || { echo "main advanced after PR approval; refusing stale merge."; exit 1; }
+              test "$ACTUAL_HEAD" = "$EXPECTED_HEAD_SHA" || { echo "PR head changed after approval; refusing stale merge."; exit 1; }
+              PR_JSON="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+              test "$(printf '%s' "$PR_JSON" | jq -r '.state')" = "open" || { echo "PR is not open."; exit 1; }
+              test "$(printf '%s' "$PR_JSON" | jq -r '.base.ref')" = "main" || { echo "PR base is not main."; exit 1; }
+              test "$(printf '%s' "$PR_JSON" | jq -r '.head.ref')" = "$BRANCH" || { echo "PR head branch mismatch."; exit 1; }
+              test "$(printf '%s' "$PR_JSON" | jq -r '.head.sha')" = "$EXPECTED_HEAD_SHA" || { echo "PR head SHA changed."; exit 1; }
+              CHECKS_JSON="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$REPOSITORY/commits/$EXPECTED_HEAD_SHA/check-runs?per_page=100")"
+              check_required_run() {
+                local check_name="$1"
+                local allow_skipped="$2"
+                local check_json status conclusion
+                check_json="$(printf '%s' "$CHECKS_JSON" | jq -c --arg name "$check_name" --arg sha "$EXPECTED_HEAD_SHA" '[.check_runs[] | select(.name == $name and .head_sha == $sha)] | sort_by(.started_at // "") | last // empty')"
+                test -n "$check_json" || { echo "Missing exact-head validation check: $check_name"; exit 1; }
+                status="$(printf '%s' "$check_json" | jq -r '.status // empty')"
+                conclusion="$(printf '%s' "$check_json" | jq -r '.conclusion // empty')"
+                test "$status" = "completed" || { echo "Validation check is not complete: $check_name ($status)"; exit 1; }
+                if test "$allow_skipped" = "true"; then
+                  case "$conclusion" in success|skipped) ;; *) echo "Validation check did not succeed: $check_name ($conclusion)"; exit 1 ;; esac
+                else
+                  test "$conclusion" = "success" || { echo "Required validation check did not succeed: $check_name ($conclusion)"; exit 1; }
+                fi
+              }
+              check_required_run "L1/L2 impact-based tests (exact SHA evidence)" "false"
+              check_required_run "L3 integration E2E (GitHub PR lifecycle and approval authorization)" "false"
+              check_required_run "L4 browser, device and isolated preview matrix" "false"
+              MERGE_JSON="$(GH_TOKEN="$GITHUB_TOKEN" gh api --method PUT "repos/$REPOSITORY/pulls/$PR_NUMBER/merge" -f sha="$EXPECTED_HEAD_SHA" -f merge_method=squash)"
+              test "$(printf '%s' "$MERGE_JSON" | jq -r '.merged')" = "true" || { echo "GitHub did not confirm PR merge."; exit 1; }
+              RESULT_SHA="$(printf '%s' "$MERGE_JSON" | jq -r '.sha // empty')"
+              test "$(printf '%s' "$RESULT_SHA" | grep -E '^[0-9a-f]{40}$')" = "$RESULT_SHA" || { echo "Merge response lacks a full merge commit SHA."; exit 1; }
+              PR_JSON="$(GH_TOKEN="$GITHUB_TOKEN" gh api "repos/$REPOSITORY/pulls/$PR_NUMBER")"
+              test "$(printf '%s' "$PR_JSON" | jq -r '.merged')" = "true" || { echo "PR merge could not be independently read back."; exit 1; }
+              PR_URL="$(printf '%s' "$PR_JSON" | jq -r '.html_url')"
+              MERGED="true"
+              ;;
+            merge_branch)
+              echo "Direct merge_branch is forbidden; create a pull request for owner approval."
+              exit 1
+              ;;
+            rollback)
+              echo "Direct rollback is forbidden; create a pull request for owner approval."
+              exit 1
+              ;;
+          esac
+          printf '{"request_id":"%s","operation":"%s","branch":"%s","commit_sha":"%s","changed_paths":%s}\n' "$REQUEST_ID" "$OPERATION" "$BRANCH" "$RESULT_SHA" "$CHANGED_PATHS" > workbench-result.json
+          echo "result_commit_sha=$RESULT_SHA" >> "$GITHUB_OUTPUT"
+          echo "RESULT_COMMIT_SHA=$RESULT_SHA"
+          echo "RESULT_REQUEST_ID=$REQUEST_ID"
+          echo "## Workbench Git write result" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Request: $REQUEST_ID" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Operation: $OPERATION" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Branch: $BRANCH" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit SHA: $RESULT_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Changed paths: $CHANGED_PATHS" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload structured result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-result-${{ inputs.request_id }}
+          path: |
+            workbench-result.json
+            workbench-run.log
+            runner-log-push.stderr
+          if-no-files-found: warn
+          retention-days: 7

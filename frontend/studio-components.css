@@ -1,0 +1,902 @@
+/* 聚合体代码修改 / 改动预览 / 任务拆解 / 运行链组件样式
+ * 中性表面与边框统一继承 visual-system.css 变量；
+ * 保留代码增删 diff 对比色、警告提醒色、状态与链接语义色彩。
+ */
+
+#om-code-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 0 2px;
+}
+
+.om-chip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 10px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.om-chip:hover {
+  background: var(--om-surface-3, #eaecf0);
+  border-color: var(--om-muted, #52525b);
+}
+
+.om-chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--om-subtle, #71717a);
+}
+
+.om-chip.om-on {
+  background: var(--om-ok-bg, #e7f5ec);
+  border-color: var(--om-ok-border, #b7dfc4);
+  color: var(--om-ok-ink, #166534);
+}
+
+.om-chip.om-on i {
+  background: #22c55e;
+}
+
+.om-chip.om-float {
+  position: fixed;
+  left: 12px;
+  bottom: 92px;
+  z-index: 999;
+  box-shadow: var(--om-shadow, 0 8px 24px rgba(0, 0, 0, 0.16));
+}
+
+#om-code-project {
+  height: 30px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 10px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 8px;
+  max-width: 128px;
+  flex: 0 0 auto;
+}
+
+#om-code-project[hidden],
+.om-hint[hidden] {
+  display: none;
+}
+
+.om-hint {
+  font-size: 11px;
+  color: var(--om-muted, #52525b);
+  min-width: 0;
+}
+
+#om-toast {
+  position: fixed;
+  left: 50%;
+  top: 14px;
+  transform: translateX(-50%);
+  max-width: min(92vw, 520px);
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--om-surface, #1c1c1e);
+  border: 1px solid var(--om-border-strong, #3a3a3c);
+  color: var(--om-ink, #ffffff);
+  font-size: 13px;
+  z-index: 1100;
+  pointer-events: none;
+  box-shadow: var(--om-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.3));
+}
+
+/* 聚合体改代码预览弹窗 */
+#om-code-panel {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(780px, 100%);
+  max-height: 76vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--om-surface, #ffffff);
+  color: var(--om-ink, #18181b);
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-bottom: 0;
+  border-radius: 16px 16px 0 0;
+  box-shadow: var(--om-shadow-lg, 0 -12px 36px rgba(0, 0, 0, 0.25));
+  z-index: 1000;
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+#om-code-panel * {
+  box-sizing: border-box;
+}
+
+#om-code-panel[hidden] {
+  display: none;
+}
+
+.om-ph {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--om-border, #e4e8ef);
+  background: var(--om-surface, #ffffff);
+  border-radius: 16px 16px 0 0;
+}
+
+.om-ph strong {
+  font-size: 14px;
+  white-space: nowrap;
+  color: var(--om-ink, #18181b);
+}
+
+.om-meta {
+  flex: 1;
+  min-width: 0;
+  color: var(--om-muted, #52525b);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-fc {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--om-err-border, #fecaca);
+  border-radius: 8px;
+  background: var(--om-err-bg, #fef2f2);
+  color: var(--om-err-ink, #b91c1c);
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.om-fc:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.om-x {
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--om-border, #e4e8ef);
+  border-radius: 8px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-muted, #52525b);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.om-x:hover {
+  background: var(--om-surface-3, #eaecf0);
+  color: var(--om-ink, #18181b);
+}
+
+#om-code-reopen {
+  position: fixed;
+  right: 14px;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  z-index: 999;
+  display: none;
+  align-items: center;
+  gap: 7px;
+  height: 40px;
+  padding: 0 15px;
+  border: 1px solid var(--om-info-border, #bfdbfe);
+  border-radius: 999px;
+  background: var(--om-surface, #ffffff);
+  color: var(--om-info-ink, #1d4ed8);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: var(--om-shadow, 0 6px 20px rgba(0, 0, 0, 0.2));
+  cursor: pointer;
+}
+
+#om-code-reopen.on {
+  display: inline-flex;
+}
+
+.om-refresh {
+  flex: none;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 8px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.om-refresh:disabled {
+  opacity: 0.5;
+}
+
+.om-pull-hint {
+  display: none;
+  text-align: center;
+  padding: 5px;
+  color: var(--om-muted, #52525b);
+  font-size: 11px;
+}
+
+.om-pb {
+  overflow: auto;
+  padding: 10px 14px;
+  flex: 1;
+  min-height: 56px;
+}
+
+.om-edit {
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 10px;
+  margin-bottom: 10px;
+  overflow: hidden;
+  background: var(--om-bg, #f7f8fb);
+}
+
+.om-file {
+  padding: 7px 10px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  border-bottom: 1px solid var(--om-border, #e4e8ef);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+/* 保留代码 diff 差异分化色 */
+.om-diff {
+  margin: 0;
+  overflow-x: auto;
+  background: var(--om-code-bg, #f4f5f7);
+  color: var(--om-code-ink, #18181b);
+  font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.om-diff div {
+  padding: 0 10px;
+  white-space: pre;
+  min-width: 100%;
+  width: max-content;
+}
+
+.om-del {
+  background: var(--om-err-bg, #fdecec);
+  color: var(--om-err-ink, #8a1f1f);
+}
+
+.om-add {
+  background: var(--om-ok-bg, #e6f5ea);
+  color: var(--om-ok-ink, #17592f);
+}
+
+/* 保留警告与警示色 */
+.om-warn {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--om-warn-bg, #fff6e0);
+  border: 1px solid var(--om-warn-border, #f3d79b);
+  color: var(--om-warn-ink, #7a5200);
+  font-size: 12px;
+}
+
+.om-pf {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--om-border, #e4e8ef);
+  background: var(--om-surface, #ffffff);
+}
+
+.om-st {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--om-muted, #52525b);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.om-st.om-okc {
+  color: var(--om-ok-ink, #17592f);
+}
+
+.om-st.om-errc {
+  color: var(--om-err-ink, #8a1f1f);
+}
+
+.om-st a,
+.om-preview-link,
+#om-both-status a {
+  color: var(--om-link, #2563eb);
+  text-decoration: underline;
+}
+
+.om-btn {
+  height: 36px;
+  min-width: 82px;
+  padding: 0 16px;
+  border-radius: 9px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.om-btn:hover {
+  background: var(--om-surface-3, #eaecf0);
+}
+
+.om-btn.om-yes {
+  background: var(--om-btn-primary-bg, #18181b);
+  color: var(--om-btn-primary-ink, #ffffff);
+  border-color: var(--om-btn-primary-border, #18181b);
+}
+
+.om-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#om-both-start {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 10px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#om-both-start:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+#om-both-status {
+  flex: 1 1 100%;
+  min-width: 0;
+  order: 99;
+  font-size: 11px;
+  color: var(--om-muted, #52525b);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#om-both-status:empty {
+  display: none;
+}
+
+#composer-toolbar #om-code-bar {
+  display: contents;
+}
+
+.om-file-actions {
+  display: flex;
+  gap: 6px;
+  padding: 7px 10px;
+  border-top: 1px solid var(--om-border, #e4e8ef);
+  background: var(--om-surface, #ffffff);
+}
+
+.om-file-actions button,
+.om-history button {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 7px;
+  background: var(--om-surface-2, #f4f5f7);
+  color: var(--om-ink, #18181b);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.om-file-actions button.om-picked {
+  background: var(--om-ok-bg, #e3f3e5);
+  color: var(--om-ok-ink, #1f6b33);
+  border-color: var(--om-ok-border, #9fd0a6);
+}
+
+.om-file-actions button.om-rejected {
+  background: var(--om-err-bg, #fbeeee);
+  color: var(--om-err-ink, #8a1f1f);
+  border-color: var(--om-err-border, #e5b5b5);
+}
+
+.om-layout {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.om-tree {
+  width: 190px;
+  flex: none;
+  border-right: 1px solid var(--om-border, #e4e8ef);
+  overflow: auto;
+  padding: 8px;
+  background: var(--om-surface-2, #f4f5f7);
+}
+
+.om-tree input {
+  width: 100%;
+  height: 30px;
+  border: 1px solid var(--om-border-strong, #d0d5dd);
+  border-radius: 7px;
+  padding: 0 7px;
+  font-size: 12px;
+  background: var(--om-surface, #ffffff);
+  color: var(--om-ink, #18181b);
+}
+
+.om-tree button {
+  display: block;
+  width: 100%;
+  padding: 7px 6px;
+  text-align: left;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--om-muted, #52525b);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.om-tree button:hover {
+  background: var(--om-surface-3, #eaecf0);
+  color: var(--om-ink, #18181b);
+}
+
+.om-history {
+  border-top: 1px solid var(--om-border, #e4e8ef);
+  padding: 8px 10px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 11px;
+  background: var(--om-surface, #ffffff);
+}
+
+.om-history-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 5px 0;
+}
+
+.om-history-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.om-preview-link {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .om-layout {
+    flex-direction: column;
+  }
+  .om-tree {
+    width: 100%;
+    max-height: 140px;
+    border-right: 0;
+    border-bottom: 1px solid var(--om-border, #e4e8ef);
+  }
+}
+
+
+/* Keep every composer toolbar control on one compact visual baseline. */
+.composer-toolbar > button,
+.composer-toolbar > select,
+.composer-toolbar #om-code-bar > button,
+.composer-toolbar #om-code-bar > select,
+.composer-actions > button,
+.composer-actions > select,
+.composer-toolbar .intent-router-controls > button,
+.composer-toolbar #intent-mode-switch > button {
+  box-sizing: border-box;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 13px;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+
+/* GitHub count is a compact numeric badge, not part of the button label. */
+#om-github-connect .om-github-button-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#om-github-connect .om-github-count-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-left: 2px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--om-info-bg, #dbeafe);
+  color: var(--om-info-ink, #1d4ed8);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* Native 44px touch target extends beyond the compact 30px visual control. */
+#om-github-connect.om-github-connect-button {
+  position: relative;
+  min-height: 30px;
+  padding: 0 11px;
+  overflow: visible;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+  pointer-events: auto;
+}
+#om-github-connect.om-github-connect-button::before {
+  content: "";
+  position: absolute;
+  inset: -7px 0;
+  background: transparent;
+  touch-action: manipulation;
+}
+#om-github-connect.om-github-connect-button:active {
+  transform: scale(0.97);
+  filter: brightness(0.94);
+}
+#om-github-connect.om-github-connect-button:focus-visible {
+  outline: 3px solid var(--om-focus, #2563eb);
+  outline-offset: 2px;
+}
+
+
+/* One neutral visual system for every composer toolbar control, including active/recording states. */
+.composer-toolbar button,
+.composer-toolbar select {
+  box-sizing: border-box !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  max-height: 30px !important;
+  padding: 0 9px !important;
+  border: 1px solid #e5e7eb !important;
+  border-radius: 9px !important;
+  background: #f3f4f6 !important;
+  background-image: none !important;
+  color: #6b7280 !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  line-height: 1 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  flex: 0 1 auto !important;
+  transition: none !important;
+}
+.composer-toolbar button:hover,
+.composer-toolbar select:hover,
+.composer-toolbar button:active,
+.composer-toolbar button.om-on,
+.composer-toolbar button.on,
+.composer-toolbar button.rec,
+.composer-toolbar .loc-t.on {
+  border-color: #d1d5db !important;
+  background: #e5e7eb !important;
+  background-image: none !important;
+  color: #4b5563 !important;
+  box-shadow: none !important;
+  filter: none !important;
+  transform: none !important;
+}
+.composer-toolbar button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-toolbar button i,
+.composer-toolbar .loc-t i,
+.composer-toolbar .om-chip.om-on i {
+  background: #9ca3af !important;
+  border-color: #9ca3af !important;
+}
+#om-github-connect .om-github-button-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#om-github-connect .om-github-count-badge {
+  flex: 0 0 16px !important;
+  width: 16px !important;
+  min-width: 16px !important;
+  height: 16px !important;
+  margin-left: 3px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 50% !important;
+  background: #d1d5db !important;
+  color: #4b5563 !important;
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  line-height: 16px !important;
+}
+/* Preserve the native 44px vertical hit target while keeping the visible control at 30px. */
+#om-github-connect.om-github-connect-button {
+  height: 30px !important;
+  min-height: 30px !important;
+  max-height: 30px !important;
+  overflow: visible !important;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+#om-github-connect.om-github-connect-button::before {
+  inset: -7px 0;
+}
+#om-github-connect.om-github-connect-button:active {
+  transform: none !important;
+  filter: none !important;
+}
+#om-github-connect.om-github-connect-button:focus-visible {
+  outline: 2px solid #9ca3af !important;
+  outline-offset: 2px !important;
+}
+
+
+/* Final iPad toolbar contract: hidden empty project selector must not render. */
+#om-code-project[hidden] {
+  display: none !important;
+}
+
+/* Direct/Plan share the neutral composer-control surface; only aria-pressed marks selection. */
+#composer-toolbar #intent-mode-switch {
+  border: 1px solid var(--om-border-strong) !important;
+  border-radius: 10px !important;
+  padding: 2px !important;
+  background: var(--om-surface-2) !important;
+}
+
+#composer-toolbar #intent-mode-switch > button {
+  box-sizing: border-box !important;
+  height: 30px !important;
+  min-height: 30px !important;
+  max-height: 30px !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--om-border-strong) !important;
+  border-radius: 8px !important;
+  background: var(--om-surface-2) !important;
+  color: var(--om-ink) !important;
+  box-shadow: none !important;
+}
+
+#composer-toolbar #intent-mode-switch > button[aria-pressed="true"] {
+  background: var(--om-surface-3) !important;
+  border-color: var(--om-muted) !important;
+  color: var(--om-ink) !important;
+}
+
+/* iPad composer toolbar: keep controls intact and make the row swipe horizontally. */
+#composer-toolbar.composer-toolbar {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 6px !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  padding: 7px 2px 8px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: none;
+}
+#composer-toolbar.composer-toolbar::-webkit-scrollbar {
+  display: none;
+}
+#composer-toolbar #om-code-bar > *,
+#composer-toolbar > #composer-actions,
+#composer-toolbar > .intent-router-controls {
+  flex: 0 0 auto !important;
+  min-width: max-content !important;
+  max-width: none !important;
+}
+#composer-toolbar #om-code-bar > button,
+#composer-toolbar #om-code-bar > select,
+#composer-toolbar #composer-actions > button,
+#composer-toolbar .intent-router-controls > button,
+#composer-toolbar #intent-mode-switch > button {
+  flex: 0 0 auto !important;
+  min-width: max-content !important;
+  max-width: none !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+#composer-toolbar #om-code-project {
+  width: max-content !important;
+  max-width: none !important;
+}
+#composer-toolbar #composer-actions,
+#composer-toolbar .intent-router-controls,
+#composer-toolbar #intent-mode-switch {
+  display: inline-flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+}
+#composer-toolbar .om-hint {
+  display: none !important;
+}
+
+
+/* OpenManus unified always-dark shell: shared chat + Workbench + floating tools. */
+:root {
+  color-scheme: dark !important;
+  --canvas:#121214 !important; --panel:#1c1c1e !important; --ink:#f4f4f5 !important;
+  --muted:#a1a1aa !important; --line:#27272a !important; --nav:#18181b !important;
+  --om-bg:#09090b !important; --om-surface:#1c1c1e !important; --om-surface-2:#242428 !important;
+  --om-surface-3:#2c2c2e !important; --om-ink:#f4f4f5 !important; --om-muted:#a1a1aa !important;
+  --om-border:#27272a !important; --om-border-strong:#3a3a3c !important;
+  --om-btn-primary-bg:#2c2c2e !important; --om-btn-primary-ink:#ffffff !important;
+  --om-btn-primary-border:#3a3a3c !important;
+}
+html, body, #main, #msgs, #comp, #wb, #wb-main, #wb-chat, #wb-left, #wb-right {
+  background:#121214 !important; color:#f4f4f5 !important;
+}
+#side, #head, #wb-bar, #wb-studio-tabs, .wb-studio-panel-head, .wb-rhead,
+#wb-files, #wb-editor, #wb-right, #wb-res, #wb-trace {
+  background:#18181b !important; color:#f4f4f5 !important; border-color:#27272a !important;
+}
+#head h3, #wb strong, #wb .wb-files-head, #wb .wb-studio-panel-head strong { color:#ffffff !important; }
+#head .header-action, #head button, #wb button, #om-dev-panel button, #om-task-panel button,
+.workspace-home button, #toolhub-popover button, #settings-mask button, #workspace-agent-dialog button {
+  background:#242428 !important; color:#f4f4f5 !important; border:1px solid #3a3a3c !important;
+  box-shadow:none !important; text-shadow:none !important;
+}
+#head .header-action:hover, #head button:hover, #wb button:hover, #om-dev-panel button:hover,
+#om-task-panel button:hover, .workspace-home button:hover, #toolhub-popover button:hover {
+  background:#2c2c2e !important; color:#ffffff !important; border-color:#52525b !important;
+}
+#composer-toolbar.composer-toolbar,
+#composer-toolbar .intent-router-controls,
+#composer-toolbar #intent-mode-switch {
+  background:transparent !important; color:#f4f4f5 !important; border-color:#3a3a3c !important;
+}
+#composer-toolbar button, #composer-toolbar select,
+#composer-toolbar #intent-mode-switch > button {
+  background:#242428 !important; background-image:none !important; color:#d4d4d8 !important;
+  border:1px solid #3a3a3c !important; border-radius:8px !important; box-shadow:none !important;
+}
+#composer-toolbar button:hover, #composer-toolbar select:hover,
+#composer-toolbar button:active, #composer-toolbar button.om-on,
+#composer-toolbar button.on, #composer-toolbar button.rec,
+#composer-toolbar .loc-t.on, #composer-toolbar #intent-mode-switch > button[aria-pressed="true"] {
+  background:#2c2c2e !important; color:#ffffff !important; border-color:#52525b !important;
+  box-shadow:none !important;
+}
+#composer-toolbar .om-hint, #composer-toolbar small { color:#a1a1aa !important; }
+#toolhub-popover, #toolhub-popover .toolhub-pop-head, #toolhub-popover .toolhub-row,
+#toolhub-popover .toolhub-quick-row, .omd-card, .omd-ct, .omd-detail,
+#om-dev-panel, #om-task-panel, #om-dev-panel .omd-card, #om-task-panel .omd-card {
+  background:#18181b !important; color:#f4f4f5 !important; border-color:#303036 !important;
+  box-shadow:none !important;
+}
+#om-dev-panel .omd-h, #om-dev-panel .omd-ct, #om-task-panel .omd-h,
+#om-task-panel .omd-ct, #om-dev-panel .omd-t, #om-task-panel .omd-t {
+  background:#202024 !important; color:#ffffff !important; border-color:#303036 !important;
+}
+#om-dev-panel .omd-m, #om-dev-panel .omd-info, #om-dev-panel .omd-rm,
+#om-task-panel .omd-m, #om-task-panel .omd-info, #om-task-panel .omd-rm,
+#om-dev-panel .omd-step, #om-task-panel .omd-step { color:#a1a1aa !important; }
+#om-dev-panel .omd-log, #om-dev-panel .omd-detail, #om-task-panel pre,
+#om-task-panel .omd-log { background:#121214 !important; color:#d4d4d8 !important; border-color:#303036 !important; }
+#om-dev-panel input, #om-dev-panel select, #om-dev-panel textarea,
+#om-task-panel input, #om-task-panel select, #om-task-panel textarea,
+#wb input, #wb select, #wb textarea {
+  background:#121214 !important; color:#f4f4f5 !important; border-color:#3a3a3c !important;
+}
+#om-dev-panel a, #om-task-panel a, #wb a, #toolhub-popover a { color:#93c5fd !important; }
+#preview-pane, .preview-head, #wb-preview, .wb-pane, #wb-res, #wb-trace {
+  background:#18181b !important; color:#f4f4f5 !important; border-color:#27272a !important;
+}
+#settings-mask, #auth-mask, #sum-mask, #attach-mask, #connector-mask,
+#more-menu, #toolhub-popover { background-color:rgba(0,0,0,.78) !important; }
+#auth-mask { background:#09090b !important; }
+#settings-mask .settings-card, #auth-card, #sum-card, #attach-sheet, #connector-card,
+.hard-card, #wb-logs-dialog, #workspace-agent-dialog {
+  background:#18181b !important; color:#f4f4f5 !important; border:1px solid #303036 !important;
+  box-shadow:0 24px 80px rgba(0,0,0,.65) !important;
+}
+#auth-card .auth-title, #auth-card .auth-brand, #auth-card label,
+#settings-mask .settings-card, #sum-card, #attach-sheet, #connector-card,
+#wb-logs-dialog, #workspace-agent-dialog { color:#f4f4f5 !important; }
+#auth-card .auth-sub, #auth-card .auth-switch, #settings-mask small,
+#settings-mask .settings-hint { color:#a1a1aa !important; }
+#auth-card .auth-field, #settings-mask input, #settings-mask select, #settings-mask textarea {
+  background:#242428 !important; color:#f4f4f5 !important; border-color:#3a3a3c !important;
+}
+#workspace-agent-dialog .workspace-agent-state { background:#242428 !important; color:#d4d4d8 !important; border:1px solid #3a3a3c !important; }
+.workspace-agent-entry, .workspace-registry-form, .workspace-registry-results,
+.workspace-command-center, .workspace-starter, .workspace-capabilities .map-card,
+.workspace-capabilities .cat-box {
+  background:#1c1c1e !important; color:#f4f4f5 !important; border-color:#303036 !important;
+  box-shadow:none !important;
+}
+.workspace-agent-entry-main b, .workspace-registry-results-head b,
+.workspace-starter-title, .workspace-lane-head b { color:#ffffff !important; }
+.workspace-agent-entry-main span, .workspace-agent-entry-main p,
+.workspace-registry-note, .workspace-agent-state, .workspace-starter-copy,
+.workspace-lane-kicker { color:#a1a1aa !important; }
+.workspace-registry-form label, .workspace-registry-form input,
+.workspace-registry-form select { color:#d4d4d8 !important; }
+.workspace-registry-form input, .workspace-registry-form select {
+  background:#121214 !important; border-color:#3a3a3c !important;
+}
+.om-chip, .omd-btn, .omd-node, .omd-badge {
+  background:#242428 !important; color:#d4d4d8 !important; border-color:#3a3a3c !important;
+  box-shadow:none !important;
+}
+.omd-node.omd-ok, .omd-badge.omd-ok { background:#242428 !important; color:#d4d4d8 !important; border-color:#3a3a3c !important; }
+.omd-node.omd-fail, .omd-badge.omd-fail { background:#2a1c1c !important; color:#fca5a5 !important; border-color:#523333 !important; }
+

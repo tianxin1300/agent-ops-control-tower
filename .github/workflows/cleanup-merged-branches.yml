@@ -1,0 +1,593 @@
+name: Cleanup merged branches (automatic lifecycle)
+run-name: Cleanup merged branches · ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'automatic' }}
+
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+  workflow_run:
+    workflows: ["deploy-project", "deploy-worker"]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Preview candidates or explicitly delete eligible branches
+        required: true
+        type: choice
+        options:
+          - preview
+          - delete
+        default: preview
+      min_age_days:
+        description: Minimum days since the PR merge or E2E completion (0 or more)
+        required: true
+        type: number
+        default: 30
+      confirm:
+        description: Type DELETE when mode is delete
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  actions: read
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: cleanup-merged-branches
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Find and optionally delete safely merged branches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout the cleanup policy helper
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Validate manual request and clean merged branches
+        uses: actions/github-script@v7
+        env:
+          CLEANUP_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || 'automatic' }}
+          MIN_AGE_DAYS: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.min_age_days) || '30' }}
+          CONFIRM_DELETE: ${{ inputs.confirm }}
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repository = `${owner}/${repo}`;
+            const {
+              hasRunOwnershipEvidence,
+              parseE2ERef,
+              parseRuntimeRecoveryRef,
+              hasRuntimeRecoveryOwnershipEvidence,
+              referencesOpenPullRequest,
+              isEligibleMergedPR,
+              isIntegratedBranch
+            } = require("./scripts/branch-cleanup-policy.cjs");
+            const defaultBranch = context.payload.repository?.default_branch;
+            const mode = process.env.CLEANUP_MODE;
+            const eventName = context.eventName;
+            const eventPayload = context.payload;
+            const minAgeDays = Number(process.env.MIN_AGE_DAYS);
+            const confirmation = process.env.CONFIRM_DELETE || "";
+
+            // Automatic lifecycle triggers are narrowly allow-listed and always run the
+            // cleanup policy from the canonical main branch.
+            if (repository !== "tianxin1300/openmanus-gateway") {
+              core.setFailed("Repository identity mismatch; refusing to run.");
+              return;
+            }
+            if (defaultBranch !== "main" || context.ref !== "refs/heads/main") {
+              core.setFailed("Run this workflow from the repository's main branch only.");
+              return;
+            }
+            const automaticPR = eventName === "pull_request" &&
+              eventPayload.pull_request?.merged === true &&
+              eventPayload.pull_request?.base?.ref === "main" &&
+              eventPayload.pull_request?.base?.repo?.full_name === repository;
+            const allowedDeployWorkflows = new Set(["deploy-project", "deploy-worker"]);
+            const automaticDeploy = eventName === "workflow_run" &&
+              eventPayload.workflow_run?.conclusion === "success" &&
+              allowedDeployWorkflows.has(eventPayload.workflow_run?.name) &&
+              eventPayload.workflow_run?.head_branch === "main" &&
+              eventPayload.workflow_run?.head_repository?.full_name === repository;
+            const automaticSchedule = eventName === "schedule";
+            const manual = eventName === "workflow_dispatch";
+            if (!(automaticPR || automaticDeploy || automaticSchedule || manual)) {
+              core.notice("Cleanup skipped: event is not an authorized merge, successful production deployment, scheduled sweep, or manual request.");
+              return;
+            }
+            if (mode === "automatic" && !(automaticPR || automaticDeploy || automaticSchedule)) {
+              core.setFailed("Automatic mode is reserved for allow-listed lifecycle events.");
+              return;
+            }
+            if (!["preview", "delete", "automatic"].includes(mode)) {
+              core.setFailed("Invalid mode; choose preview, delete, or automatic.");
+              return;
+            }
+            if (!Number.isInteger(minAgeDays) || minAgeDays < 0 || minAgeDays > 3650) {
+              core.setFailed("min_age_days must be an integer between 0 and 3650.");
+              return;
+            }
+            if (mode === "delete" && confirmation !== "DELETE") {
+              core.setFailed('Deletion requires mode=delete and the exact confirmation text "DELETE".');
+              return;
+            }
+
+            const cutoff = Date.now() - minAgeDays * 24 * 60 * 60 * 1000;
+            const branches = await github.paginate(github.rest.repos.listBranches, {
+              owner, repo, per_page: 100
+            });
+            const closedPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: "closed", per_page: 100
+            });
+            const openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: "open", per_page: 100
+            });
+            const mainSha = (await github.rest.git.getRef({
+              owner, repo, ref: "heads/main"
+            })).data.object.sha;
+            const mainTreeSha = (await github.rest.git.getCommit({
+              owner, repo, commit_sha: mainSha
+            })).data.tree.sha;
+
+            async function integrationProof(branchSha, currentMainSha, currentMainTreeSha) {
+              let comparison = { status: "diverged", ahead_by: 0, behind_by: 0 };
+              try {
+                comparison = (await github.rest.repos.compareCommits({
+                  owner, repo, base: branchSha, head: currentMainSha
+                })).data;
+              } catch (error) {
+                if (![404, 409, 422].includes(error.status)) throw error;
+              }
+              const branchCommit = await github.rest.git.getCommit({
+                owner, repo, commit_sha: branchSha
+              });
+              return {
+                integrated: isIntegratedBranch({
+                  comparisonStatus: comparison.status,
+                  aheadBy: comparison.ahead_by,
+                  behindBy: comparison.behind_by,
+                  branchTreeSha: branchCommit.data.tree.sha,
+                  mainTreeSha: currentMainTreeSha
+                }),
+                comparison,
+                branchCommit: branchCommit.data
+              };
+            }
+            const runCache = new Map();
+            const sourceInMainCache = new Map();
+
+            async function e2eOwnership(name, sha, currentMainSha) {
+              const identity = parseE2ERef(name);
+              if (!identity) return null;
+
+              let run = runCache.get(identity.runId);
+              if (!run) {
+                try {
+                  const response = await github.rest.actions.getWorkflowRun({
+                    owner, repo, run_id: Number(identity.runId)
+                  });
+                  run = response.data;
+                } catch (error) {
+                  if (error.status === 404) {
+                    core.info(`Skipping ${name}: originating Actions run ${identity.runId} is unavailable.`);
+                    return null;
+                  }
+                  throw error;
+                }
+                runCache.set(identity.runId, run);
+              }
+
+              let sourceInMain = sourceInMainCache.get(identity.runId);
+              if (sourceInMain === undefined) {
+                let comparison;
+                try {
+                  comparison = await github.rest.repos.compareCommits({
+                    owner, repo, base: run.head_sha, head: currentMainSha
+                  });
+                } catch (error) {
+                  if (error.status === 404) {
+                    core.info(`Skipping ${name}: source commit ${run.head_sha} is unavailable for ancestry verification.`);
+                    return null;
+                  }
+                  throw error;
+                }
+                sourceInMain = ["ahead", "identical"].includes(comparison.data.status);
+
+                // Squash-merged PR heads are not ancestors of main, but their
+                // original implementation is already represented by the merge.
+                if (!sourceInMain) {
+                  for (const linkedPR of run.pull_requests || []) {
+                    const pr = (await github.rest.pulls.get({
+                      owner, repo, pull_number: linkedPR.number
+                    })).data;
+                    if (
+                      pr.merged_at &&
+                      pr.base.ref === "main" &&
+                      pr.base.repo?.full_name === repository
+                    ) {
+                      sourceInMain = true;
+                      break;
+                    }
+                  }
+                }
+                sourceInMainCache.set(identity.runId, sourceInMain);
+              }
+
+              let commit;
+              try {
+                commit = await github.rest.git.getCommit({ owner, repo, commit_sha: sha });
+              } catch (error) {
+                if (error.status === 404) {
+                  core.info(`Skipping ${name}: branch tip commit ${sha} is unavailable.`);
+                  return null;
+                }
+                throw error;
+              }
+              let markerContent = "";
+              try {
+                const marker = await github.rest.repos.getContent({
+                  owner, repo, path: identity.markerPath, ref: name
+                });
+                if (marker.data.encoding === "base64") {
+                  markerContent = Buffer.from(marker.data.content, "base64").toString("utf8");
+                }
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+
+              let ownerCommit = null;
+              if (identity.role === "test" && commit.data.parents?.length === 1) {
+                try {
+                  const ownerResponse = await github.rest.git.getCommit({
+                    owner, repo, commit_sha: commit.data.parents[0].sha
+                  });
+                  ownerCommit = ownerResponse.data;
+                } catch (error) {
+                  if (error.status !== 404) throw error;
+                }
+              }
+
+              return hasRunOwnershipEvidence({
+                name,
+                commitMessage: commit.data.message,
+                markerContent,
+                tipParents: commit.data.parents,
+                ownerCommit,
+                repository,
+                run,
+                sourceInMain,
+                cutoff
+              }) ? { runId: identity.runId, attempt: identity.attempt } : null;
+            }
+
+
+            async function runtimeRecoveryOwnership(name, sha, currentMainSha) {
+              const identity = parseRuntimeRecoveryRef(name);
+              if (!identity) return null;
+
+              let run = runCache.get(identity.runId);
+              if (!run) {
+                try {
+                  const response = await github.rest.actions.getWorkflowRun({
+                    owner, repo, run_id: Number(identity.runId)
+                  });
+                  run = response.data;
+                } catch (error) {
+                  if (error.status === 404) {
+                    core.info(`Skipping ${name}: originating runtime E2E run ${identity.runId} is unavailable.`);
+                    return null;
+                  }
+                  throw error;
+                }
+                runCache.set(identity.runId, run);
+              }
+
+              if (
+                run.status !== "completed" ||
+                run.path !== identity.workflowPath ||
+                run.head_repository?.full_name !== repository
+              ) return null;
+
+              let tipCommit;
+              try {
+                tipCommit = (await github.rest.git.getCommit({ owner, repo, commit_sha: sha })).data;
+              } catch (error) {
+                if (error.status === 404) return null;
+                throw error;
+              }
+              if (tipCommit.parents?.length !== 1) return null;
+
+              let mergeCommit;
+              try {
+                mergeCommit = (await github.rest.git.getCommit({
+                  owner, repo, commit_sha: tipCommit.parents[0].sha
+                })).data;
+              } catch (error) {
+                if (error.status === 404) return null;
+                throw error;
+              }
+              if (mergeCommit.parents?.length !== 2) return null;
+
+              const baseSha = mergeCommit.parents[0].sha;
+              const testSha = mergeCommit.parents[1].sha;
+              let testCommit, baseCommit, comparison;
+              try {
+                [testCommit, baseCommit, comparison] = await Promise.all([
+                  github.rest.git.getCommit({ owner, repo, commit_sha: testSha }).then(r => r.data),
+                  github.rest.git.getCommit({ owner, repo, commit_sha: baseSha }).then(r => r.data),
+                  github.rest.repos.compareCommits({ owner, repo, base: baseSha, head: currentMainSha }).then(r => r.data)
+                ]);
+              } catch (error) {
+                if (error.status === 404 || error.status === 409 || error.status === 422) return null;
+                throw error;
+              }
+
+              const baseInMain = ["ahead", "identical"].includes(comparison.status) &&
+                Number(comparison.behind_by) === 0;
+              return hasRuntimeRecoveryOwnershipEvidence({
+                name,
+                repository,
+                run,
+                tipCommit,
+                mergeCommit,
+                testCommit,
+                baseCommit,
+                baseInMain,
+                cutoff
+              }) ? { runId: identity.runId } : null;
+            }
+
+            const protectedNames = new Set([
+              "main", "master", "develop", "development", "staging", "production"
+            ]);
+            const candidates = [];
+
+            for (const branch of branches) {
+              const name = branch.name;
+              const sha = branch.commit.sha;
+
+              // Absolute exclusions: never delete main, the default branch, protected branches,
+              // release/hotfix branches, or any branch used as an open PR head or base.
+              if (
+                name === "main" ||
+                name === defaultBranch ||
+                protectedNames.has(name.toLowerCase()) ||
+                name.toLowerCase().startsWith("release/") ||
+                name.toLowerCase().startsWith("hotfix/") ||
+                branch.protected ||
+                referencesOpenPullRequest(openPRs, repository, name)
+              ) continue;
+
+              // Only same-repository PRs merged into main qualify. The current branch tip
+              // must still equal the exact PR head SHA, preventing deletion after new commits.
+              const mergedPR = closedPRs.find(pr =>
+                pr.merged_at &&
+                pr.base.ref === "main" &&
+                pr.head.repo?.full_name === repository &&
+                pr.head.ref === name &&
+                pr.head.sha === sha &&
+                isEligibleMergedPR({
+                  mergedAt: pr.merged_at,
+                  cutoff,
+                  prNumber: pr.number,
+                  prHeadSha: pr.head.sha,
+                  immediatePRNumber: automaticPR ? eventPayload.pull_request.number : null,
+                  immediateHeadSha: automaticPR ? eventPayload.pull_request.head.sha : null
+                })
+              );
+              if (mergedPR) {
+                candidates.push({
+                  kind: "merged PR",
+                  name,
+                  sha,
+                  pr: mergedPR.number,
+                  evidence: `PR #${mergedPR.number}`,
+                  completedAt: mergedPR.merged_at
+                });
+                continue;
+              }
+
+              const runtimeRecovery = await runtimeRecoveryOwnership(name, sha, mainSha);
+              if (runtimeRecovery) {
+                const run = runCache.get(runtimeRecovery.runId);
+                candidates.push({
+                  kind: "runtime E2E artifact",
+                  name,
+                  sha,
+                  runId: runtimeRecovery.runId,
+                  evidence: `runtime E2E run ${runtimeRecovery.runId} rollback tree matches its integrated base`,
+                  completedAt: run.completed_at || run.updated_at
+                });
+                continue;
+              }
+
+              const e2eRun = await e2eOwnership(name, sha, mainSha);
+              if (e2eRun) {
+                const run = runCache.get(e2eRun.runId);
+                candidates.push({
+                  kind: "E2E artifact",
+                  name,
+                  sha,
+                  runId: e2eRun.runId,
+                  evidence: `Actions run ${e2eRun.runId} attempt ${e2eRun.attempt}`,
+                  completedAt: run.completed_at || run.updated_at
+                });
+              }
+
+              const proof = await integrationProof(sha, mainSha, mainTreeSha);
+              const branchCommitDate = Date.parse(proof.branchCommit.committer?.date || "");
+              if (proof.integrated && Number.isFinite(branchCommitDate) && branchCommitDate <= cutoff) {
+                candidates.push({
+                  kind: "integrated branch",
+                  name,
+                  sha,
+                  evidence: proof.comparison.status === "ahead" && proof.comparison.behind_by === 0
+                    ? "branch tip is an ancestor of main"
+                    : "branch tree is identical to main",
+                  completedAt: proof.branchCommit.committer?.date || ""
+                });
+              }
+            }
+
+            core.info(`Scanned ${branches.length} branches, ${closedPRs.length} closed PRs, and ${openPRs.length} open PRs.`);
+            core.info(`Eligible merged-PR/E2E branches older than ${minAgeDays} days plus branches already fully integrated into main: ${candidates.length}.`);
+
+            const summary = core.summary
+              .addHeading("Merged branch cleanup")
+              .addTable([
+                [{data:"Mode",header:true},{data:"Age threshold",header:true},{data:"Candidates",header:true}],
+                [mode, `${minAgeDays} days`, String(candidates.length)]
+              ]);
+
+            if (candidates.length) {
+              summary.addTable([
+                [
+                  {data:"Kind",header:true},
+                  {data:"Branch",header:true},
+                  {data:"Evidence",header:true},
+                  {data:"Completed at",header:true},
+                  {data:"Tip SHA",header:true}
+                ],
+                ...candidates.map(item => [
+                  item.kind,
+                  item.name,
+                  item.evidence,
+                  item.completedAt,
+                  item.sha
+                ])
+              ]);
+            } else {
+              summary.addRaw("No branches met every deletion condition.\n");
+            }
+
+            if (mode === "preview") {
+              summary.addRaw("\nPreview only: no branch refs were changed or deleted.\n");
+              await summary.write();
+              return;
+            }
+
+            const deleted = [];
+            const skipped = [];
+            const failures = [];
+
+            for (const item of candidates) {
+              try {
+                // Re-read the branch immediately before deletion to catch concurrent updates.
+                const latest = await github.rest.repos.getBranch({
+                  owner, repo, branch: item.name
+                });
+                if (latest.data.commit.sha !== item.sha || latest.data.protected) {
+                  skipped.push(`${item.name}: branch changed or became protected`);
+                  continue;
+                }
+
+                // Recheck both open PR head and base usage immediately before deleting.
+                const stillOpen = await github.paginate(github.rest.pulls.list, {
+                  owner, repo, state: "open", per_page: 100
+                });
+                if (referencesOpenPullRequest(stillOpen, repository, item.name)) {
+                  skipped.push(`${item.name}: now referenced as an open PR head or base`);
+                  continue;
+                }
+
+                if (item.kind === "merged PR") {
+                  const pr = (await github.rest.pulls.get({
+                    owner, repo, pull_number: item.pr
+                  })).data;
+                  if (
+                    !pr.merged_at ||
+                    pr.base.ref !== "main" ||
+                    pr.head.repo?.full_name !== repository ||
+                    pr.head.ref !== item.name ||
+                    pr.head.sha !== item.sha ||
+                    !isEligibleMergedPR({
+                      mergedAt: pr.merged_at,
+                      cutoff,
+                      prNumber: pr.number,
+                      prHeadSha: pr.head.sha,
+                      immediatePRNumber: automaticPR ? eventPayload.pull_request.number : null,
+                      immediateHeadSha: automaticPR ? eventPayload.pull_request.head.sha : null
+                    })
+                  ) {
+                    skipped.push(`${item.name}: merged-PR ownership proof changed`);
+                    continue;
+                  }
+                } else if (item.kind === "runtime E2E artifact") {
+                  const currentMainSha = (await github.rest.git.getRef({ owner, repo, ref: "heads/main" })).data.object.sha;
+                  const ownership = await runtimeRecoveryOwnership(item.name, latest.data.commit.sha, currentMainSha);
+                  if (latest.data.commit.sha !== item.sha || !ownership || ownership.runId !== item.runId) {
+                    skipped.push(`${item.name}: runtime E2E rollback/base ancestry proof changed`);
+                    continue;
+                  }
+                } else if (item.kind === "E2E artifact") {
+                  runCache.delete(item.runId);
+                  sourceInMainCache.delete(item.runId);
+                  const ownership = await e2eOwnership(
+                    item.name,
+                    latest.data.commit.sha,
+                    (await github.rest.git.getRef({ owner, repo, ref: "heads/main" })).data.object.sha
+                  );
+                  if (
+                    latest.data.commit.sha !== item.sha ||
+                    !ownership ||
+                    ownership.runId !== item.runId
+                  ) {
+                    skipped.push(`${item.name}: E2E run/commit ownership proof changed`);
+                    continue;
+                  }
+                } else {
+                  const currentMainSha = (await github.rest.git.getRef({ owner, repo, ref: "heads/main" })).data.object.sha;
+                  const currentMainTreeSha = (await github.rest.git.getCommit({ owner, repo, commit_sha: currentMainSha })).data.tree.sha;
+                  const proof = await integrationProof(latest.data.commit.sha, currentMainSha, currentMainTreeSha);
+                  if (latest.data.commit.sha !== item.sha || !proof.integrated) {
+                    skipped.push(`${item.name}: branch is no longer provably integrated into main`);
+                    continue;
+                  }
+                }
+
+                // Final hard guard: the main ref is never passed to deleteRef.
+                if (item.name === "main" || item.name === defaultBranch) {
+                  skipped.push(`${item.name}: protected by hard-coded default-branch guard`);
+                  continue;
+                }
+
+                await github.rest.git.deleteRef({
+                  owner,
+                  repo,
+                  ref: `heads/${item.name}`
+                });
+                deleted.push(item.name);
+                core.info(`Deleted ${item.name} (${item.evidence}; exact tip ${item.sha}).`);
+              } catch (error) {
+                failures.push(`${item.name}: ${error.message}`);
+                core.error(`Failed to delete ${item.name}: ${error.message}`);
+              }
+            }
+
+            core.info(`Deletion result: deleted=${deleted.length}, skipped=${skipped.length}, failed=${failures.length}.`);
+            for (const name of deleted) core.info(`Deletion confirmed: ${name}`);
+            for (const reason of skipped) core.info(`Deletion skipped: ${reason}`);
+            summary.addHeading("Deletion result", 2);
+            summary.addTable([
+              [{data:"Deleted",header:true},{data:"Skipped",header:true},{data:"Failed",header:true}],
+              [String(deleted.length),String(skipped.length),String(failures.length)]
+            ]);
+            if (deleted.length) summary.addList(deleted);
+            if (skipped.length) summary.addHeading("Skipped", 3).addList(skipped);
+            if (failures.length) summary.addHeading("Failures", 3).addList(failures);
+            summary.addRaw("\nOnly unchanged refs with exact merged-PR provenance or exact run-owned E2E provenance whose source is already in main were eligible. All open PR heads and bases were protected; identical HEAD SHAs alone were never deletion evidence.\n");
+            await summary.write();
+
+            if (failures.length) {
+              core.setFailed(`${failures.length} branch deletion(s) failed; see the summary.`);
+            }

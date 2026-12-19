@@ -1,0 +1,51 @@
+name: test-live-task-status
+run-name: test-live-task-status · ${{ github.event.inputs.request_id || 'manual' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Live task status E2E request id"
+        required: false
+        type: string
+      scenario:
+        description: "Run both scenarios, only the long task, or only upstream failure fallback"
+        required: false
+        default: "both"
+        type: choice
+        options:
+          - both
+          - long
+          - failure
+
+permissions:
+  contents: read
+
+jobs:
+  live-chat-task-status:
+    name: real Worker 2000-character SSE task
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run real 2000-character chat task against deployed Worker
+        if: inputs.scenario != 'failure'
+        env:
+          LIVE_TASK_WORKER_URL: https://openmanus-gateway.tianxinyuan881.workers.dev
+          LIVE_TASK_STATUS_TEST_TOKEN: ${{ secrets.LIVE_TASK_STATUS_TEST_TOKEN }}
+          LIVE_TASK_REQUEST_ID: ${{ github.event.inputs.request_id || github.run_id }}-long
+        run: node tests/live-task-status-e2e.mjs
+      - name: Run real upstream failure and provider fallback against deployed Worker
+        if: inputs.scenario != 'long'
+        env:
+          LIVE_TASK_WORKER_URL: https://openmanus-gateway.tianxinyuan881.workers.dev
+          LIVE_TASK_STATUS_TEST_TOKEN: ${{ secrets.LIVE_TASK_STATUS_TEST_TOKEN }}
+          LIVE_TASK_REQUEST_ID: ${{ github.event.inputs.request_id || github.run_id }}-failure
+        run: node tests/live-task-status-failure-e2e.mjs

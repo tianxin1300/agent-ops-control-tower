@@ -1,0 +1,444 @@
+诊断时间(UTC): 2026-12-03T23:05:03+00:00
+
+== 最近 12 个提交 ==
+0e16686 diag: enable read-only Cloudflare Build incident log retrieval (#416)
+2d56716 diag: refresh current project report
+2c46e88 docs: synchronize UEAP and audit governance architecture
+a6b5ac5 diag: refresh current project report
+a26b511 diag: refresh current project report
+bff2cf2 docs: reconcile PR385 merged acceptance evidence
+074f8ff docs(audit): reconcile PR385 merge and verification evidence
+b9a9da2 diag: refresh current project report
+48baf5f fix(agentos): enforce tool policy and secure Dify adapter
+ce241be diag: refresh current project report
+2030a4b docs(agentos): record Feishu identity binding acceptance
+326c423 diag: refresh current project report
+
+== 文件 ==
+.:
+total 2012
+drwxr-xr-x 13 runner runner    4096 Dec  3 23:05 .
+drwxr-xr-x  3 runner runner    4096 Dec  3 23:04 ..
+drwxr-xr-x  7 runner runner    4096 Dec  3 23:05 .git
+drwxr-xr-x  4 runner runner    4096 Dec  3 23:05 .github
+-rw-r--r--  1 runner runner  212089 Dec  3 23:05 ACCEPTANCE.md
+-rw-r--r--  1 runner runner   10560 Dec  3 23:05 AGENT-INFRASTRUCTURE-ROADMAP.md
+-rw-r--r--  1 runner runner   34213 Dec  3 23:05 AGENTOS-AUDIT-GOVERNANCE.md
+-rw-r--r--  1 runner runner   43320 Dec  3 23:05 AGENTOS-COGNITIVE-ARCHITECTURE.md
+-rw-r--r--  1 runner runner   11562 Dec  3 23:05 AI-TEAM-ROADMAP.md
+-rw-r--r--  1 runner runner   25999 Dec  3 23:05 CORE-CAPABILITY-ARCHITECTURE.md
+-rw-r--r--  1 runner runner   45457 Dec  3 23:05 PHASE-2-WORKBENCH-CHARTER.md
+-rw-r--r--  1 runner runner   26414 Dec  3 23:05 PRODUCT-VISION.md
+-rw-r--r--  1 runner runner   27181 Dec  3 23:05 PROJECT-HANDOFF-2026-11-30.md
+-rw-r--r--  1 runner runner  110819 Dec  3 23:05 PROJECT-HANDOFF-2026-12-01.md
+-rw-r--r--  1 runner runner   37839 Dec  3 23:05 PROJECT-MEMORY.md
+-rw-r--r--  1 runner runner    7635 Dec  3 23:05 TOOL-HUB-ROADMAP.md
+-rw-r--r--  1 runner runner   85697 Dec  3 23:05 WORKBENCH-HARD-CONSTRAINT-AUDIT.md
+-rw-r--r--  1 runner runner     724 Dec  3 23:05 apply_v106.py
+-rw-r--r--  1 runner runner    2686 Dec  3 23:05 apply_v107.py
+-rw-r--r--  1 runner runner    4017 Dec  3 23:05 apply_v108.py
+-rw-r--r--  1 runner runner    4249 Dec  3 23:05 apply_v109.py
+-rw-r--r--  1 runner runner    2497 Dec  3 23:05 dev-run.yml
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 diag
+-rw-r--r--  1 runner runner    7099 Dec  3 23:05 diag_v110.py
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 docs
+drwxr-xr-x  4 runner runner    4096 Dec  3 23:05 frontend
+-rw-r--r--  1 runner runner     197 Dec  3 23:05 package-lock.json
+-rw-r--r--  1 runner runner     320 Dec  3 23:05 package.json
+-rw-r--r--  1 runner runner    1138 Dec  3 23:05 playwright.config.cjs
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 scripts
+-rw-r--r--  1 runner runner   23105 Dec  3 23:05 studio.js
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 tests
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 v106
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 v107
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 v108
+drwxr-xr-x  2 runner runner    4096 Dec  3 23:05 v109
+-rw-r--r--  1 runner runner 1227160 Dec  3 23:05 worker.js
+-rw-r--r--  1 runner runner     595 Dec  3 23:05 wrangler.toml
+
+.github/workflows:
+total 216
+drwxr-xr-x 2 runner runner  4096 Dec  3 23:05 .
+drwxr-xr-x 4 runner runner  4096 Dec  3 23:05 ..
+-rw-r--r-- 1 runner runner  2454 Dec  3 23:05 apply-v105.yml
+-rw-r--r-- 1 runner runner 11136 Dec  3 23:05 code-auto-debug-cloudflare-e2e.yml
+-rw-r--r-- 1 runner runner 14351 Dec  3 23:05 controlled-workflow-dispatch-relay.yml
+-rw-r--r-- 1 runner runner  7297 Dec  3 23:05 cron-issue-agent.yml
+-rw-r--r-- 1 runner runner  8546 Dec  3 23:05 deploy-branch-preview.yml
+-rw-r--r-- 1 runner runner 25292 Dec  3 23:05 deploy-jiuyibanlv-preview.yml
+-rw-r--r-- 1 runner runner  2724 Dec  3 23:05 deploy-project.yml
+-rw-r--r-- 1 runner runner 38287 Dec  3 23:05 deploy-worker-preview.yml
+-rw-r--r-- 1 runner runner  4081 Dec  3 23:05 deploy-worker.yml
+-rw-r--r-- 1 runner runner  1295 Dec  3 23:05 diag-report.yml
+-rw-r--r-- 1 runner runner 37694 Dec  3 23:05 test-project.yml
+-rw-r--r-- 1 runner runner  3632 Dec  3 23:05 verify-cloudflare-build-incident.yml
+-rw-r--r-- 1 runner runner  8836 Dec  3 23:05 verify-project.yml
+-rw-r--r-- 1 runner runner 13647 Dec  3 23:05 workbench-cloudflare-e2e.yml
+-rw-r--r-- 1 runner runner  1022 Dec  3 23:05 workbench-e2e-manual-trigger.yml
+
+frontend:
+total 952
+drwxr-xr-x  4 runner runner   4096 Dec  3 23:05 .
+drwxr-xr-x 13 runner runner   4096 Dec  3 23:05 ..
+-rw-r--r--  1 runner runner     90 Dec  3 23:05 _headers
+-rw-r--r--  1 runner runner  20601 Dec  3 23:05 devrun.js
+drwxr-xr-x  2 runner runner   4096 Dec  3 23:05 functions
+-rw-r--r--  1 runner runner 703183 Dec  3 23:05 index.html
+-rw-r--r--  1 runner runner 161913 Dec  3 23:05 openmanus_frontend_file_v99l 2.zip
+-rw-r--r--  1 runner runner  38423 Dec  3 23:05 studio.js
+-rw-r--r--  1 runner runner  12533 Dec  3 23:05 tasks.js
+drwxr-xr-x  2 runner runner   4096 Dec  3 23:05 vendor
+-rw-r--r--  1 runner runner     80 Dec  3 23:05 wrangler.toml
+
+tests:
+total 956
+drwxr-xr-x  2 runner runner   4096 Dec  3 23:05 .
+drwxr-xr-x 13 runner runner   4096 Dec  3 23:05 ..
+-rw-r--r--  1 runner runner   1744 Dec  3 23:05 account-token-display.test.cjs
+
+== worker.js ==
+1227160 字节, 12676 行, CRLF=False
+-- 前 10 行 --
+// openmanus-gateway v99y：一个脑子。飞书消息不再自己猜意图，直接调前端同一个 runWorkChat（同一份 WORK_SYSTEM_PROMPT / 同一个模型轮换 / 同一张 FS_TOOLS）。选哪个工具完全由模型自己定：代码里没有关键词分流、没有白名单、没有预调工具，只给任务结构（工具表 + 会话态 + 多轮循环 + 最终自由文本）。删掉飞书先猜意图那层 / 关键…
+// v100：新增「代码助手」（CODE_SYSTEM_PROMPT / codeLLM / codeAssist，OpenRouter 免费代码模型 → Groq llama-3.3-70b 兜底；可经 GitHub REST 读写文件）。其余代码一行没改。
+// v102/v103：新增备用模型「肖恩AI」(go.toter.me，OpenAI 兼容)：环境变量 TOTER_API_KEY（必填）/ TOTER_BASE（主接口）/ TOTER_BASE_BACKUP（备用接口）/ TOTER_MODELS。排在火山豆包之后，前面的都不通才用。口令“测试备用 toter”可单独测试。
+// v105：代码模式改成“前端开关 + 对话记忆”：请求带 code_mode:true 就一定进代码模式（不再猜措辞），追问只问一个问题并留在代码模式里；新增 /api/code/pending、/api/code/confirm 给前端 studio.js 的预览面板（推 / 不推按钮）用。
+// v99w：1101 已定位修好，恢复模块顶层直接执行；表全从 FEISHU_BITABLE_TABLES 变量读；读信类代码整体移除。
+// v99u：写操作一轮超过 FS_MAX_WRITES(10) 次不直接停，改成问用户“还要继续写吗”，确认后接着写。
+// v99u 补丁：删 fsContentCheck 和 precheck 闸；删「模型没给正文就让系统起草」；工具只收 [标题、正文]，正文有没有由模型自己判断（缺参数只如实退回，不数字数、不搜关键词）。
+// v99u：建文档 / 建知识库页面只认结构 [库名、标题、正文]：正文里有字就算有内容，写没写完由模型自己判断；正文里没字才是空壳，不建；建 + 写 + 回读做完才回成功，只建了空壳 / 只写一半如实报；确认那步贴正文第一段。去掉所有关键词 / 占位词 / 小节检查和强制改道的闸：选哪个工具由模型自己定。
+// v99s：①读飞书文件按来源分流——聊天里直接上传的 .docx 走新加的聊天接口（im/v1/messages/:message_id/resources/:file_key?type=file，file_key 取自 JSON.parse(message.content).file_key），云文档链接 / file_token 仍走原来的云盘接口（drive/v1/files/:fil…
+// v99l：修 Wiki 页误报——①list_wiki_spaces / fsWikiSpaceListAny 改成每次现查（不读旧缓存）：先用用户 OAuth 令牌查，查不到或没授权再用应用（tenant）令牌查，两条路都返回结构化状态（ok / scope_missing / empty_list / token_invalid / err）；②报错说实话：权限没开就说“应用在开放平台没…
+-- 所有 path === 路由（101 个）--
+/agg /api/agent/chat /api/agent/cron/run /api/agent/tool/search /api/automation-token /api/baidu /api/chat /api/code /api/code/both /api/code/branch/create /api/code/branch/current /api/code/branch/diff /api/code/branch/discard /api/code/branch/merge /api/code/branch/preview /api/code/branch/reject-file /api/code/branch/save-file /api/code/cancel /api/code/complete /api/code/confirm /api/code/deploy /api/code/file /api/code/force-clear /api/code/history /api/code/logs /api/code/memory /api/code/pages-health /api/code/pending /api/code/preferences /api/code/project-context /api/code/projects /api/code/refresh /api/code/repos /api/code/retry /api/code/rollback /api/code/runs /api/code/tasks /api/code/tree /api/code/verify /api/connectors /api/connectors/feishu/execute /api/connectors/figma/execute /api/connectors/github/execute /api/connectors/run /api/connectors/screenshot/execute /api/connectors/search/execute /api/debug/llmprobe /api/feedback /api/feishu/agent-plan /api/feishu/bind /api/feishu/bind/start /api/feishu/event /api/feishu/logs /api/feishu/oauth/callback /api/feishu/oauth/start /api/feishu/relaylog /api/feishu/selftest /api/feishu/toolcheck /api/fetch /api/file/ai /api/file/read /api/files /api/files/upload /api/generate/audio /api/generate/image /api/history /api/hot /api/kb /api/kb/clear /api/kb/delete /api/library /api/location /api/login /api/map /api/map/jskey /api/memory /api/models /api/places/busrt /api/places/extras /api/places/line /api/places/nearby /api/places/route /api/places/staticmap /api/places/suggest /api/places/where /api/projects /api/register /api/shares /api/tasks/recent /api/tasks/schedules /api/transcribe /api/translate /api/translate/diag /api/tts /debug /feishu/logs /feishu/logs/ /openmanus_tools.yaml /openmanus_tools.yml /register /v1/chat/completions
+-- code/dev/task/verify/deploy 开头的函数和类 --
+codeLLM codeVerifyPreview codeGhApi codeGitRefUrl codeGitRefWriteUrl codeTempBranch codeWorkbenchPagesPreviewRefresh codeTempPreview codeCreateTempBranch codeDeleteBranch codeMergeTempBranch codeMergeConfirmation codeRollbackConfirmation codeHistoryRetain codeHistoryLoad codeHistorySave codeWorkbenchLockCall codeWorkbenchWithLock codeWorkbenchBranchCurrent codeWorkbenchBranchCreateUnlocked codeWorkbenchBranchCreate codeWorkbenchBranchDiff codeWorkbenchBranchRejectFileUnlocked codeWorkbenchBranchRejectFile codeWorkbenchBranchSaveFileUnlocked codeWorkbenchBranchSaveFile codeWorkbenchBranchPreviewUnlocked codeWorkbenchBranchPreview codeWorkbenchBranchDiscardUnlocked codeWorkbenchBranchDiscard codeWorkbenchBranchMergeUnlocked codeWorkbenchBranchMerge codeCompleteSuggestion codePreferencesNormalize codePreferencesLoad codePreferencesSave codePreferencesPrompt codeMemoryLoad codeMemorySave codeMemoryAppend codeMemoryPrompt codeRollbackUnlocked codeRollback codeRunnerNamespace codeRunnerId codeRunnerCall codeRunnerUpdate codeRunnerLockCall codeRunIndexLoad codeTaskPhase codeTaskPhaseLabel codeRunIndexSummary codeRunIndexSave codePersistRun codeRunLogs codeRuns codeCancelRun codeRefreshRun codeWorkflowStatus codeOwnerGuard codeCommandConfirmation codeProductionConfirmation codeDeleteConfirmation codeDeployStart codeDeployStatus codeBothStart codeBothStatus codeTaskId codeNewTaskId codeTaskManifestNormalize codeVerificationResultNormalize codeDeliveryEvidenceNormalize codeTaskManifestAllowsPath codeTaskMatches codeWorkflowContext codeTaskRecord codeTaskCheckpointSnapshot codeTaskLoad codeVerifyStart codeVerifyRedact codeVerifyErrorLines codeVerifyFailureTargets codeVerifyStatus codeRetryRun codeGetFile codeFileTree codeProjectContextSafePath codeProjectContextRedact codeProjectOverview codeProjectContextHasSecret codeProjectContextUpdate codeProjectContextClear codeMemoryManage codeUpdateFile codePathProtected codePushGuard codeParse codeBlocks codeAssist codeProjectRegistry codeWorkbenchProjectList codeEditRules codeChunks codeKeywords codePick codeLineAt codeShow codeParseEdits codeEditProposalNormalize codeApply codePendingUpdate codePendingRepo codeClaimStub codeClaimCall codeClaimState codePendingActive codePendingLoad codePendingCreate codePendingDiscard codePendingSweep codeAutoDebugTestIntegrity codeAutoDebugRepair codeAutoDebugTick codePendingView codeSearchEvidenceKey codeSearchUsageKey codeSearchReadSource codeSearchEvidence codeSearchRecordUsage codeProject codeConfirm codeChatEntry taskIsDue CodeClaimDO CodeRunnerDO
+-- export class --
+CodeClaimDO CodeRunnerDO
+-- CODE_/DEV_/TASK_ 常量 --
+CODE_MODEL_ID CODE_SYSTEM_PROMPT CODE_OR_MODELS CODE_GROQ_MODELS CODE_NVIDIA_MODELS CODE_PUSH_LIMIT CODE_VERIFY_WORKFLOW CODE_DEPLOY_WORKFLOW CODE_WORKER_DEPLOY_WORKFLOW CODE_TASK_ID_RE CODE_PROJECT_CONTEXT_PATH CODE_PROJECTS CODE_EDIT_RE CODE_TRIGGER_RE CODE_CONFIRM_RE CODE_BLOCK_RE CODE_PENDING_TTL_MS CODE_SEARCH_EVIDENCE_TTL CODE_ANALYZE_TAG CODE_ANALYZE_PROMPT
+-- 我之前的补丁用到的锚点，在现在的 worker.js 里各出现几次 --
+  1  async function codeConfirm(
+  1  async function codeProject(
+  1  async function codeChatEntry(
+  1  async function codeLLM(
+  1  async function codeGetFile(
+  1  async function codeUpdateFile(
+  1  function codePushGuard(
+  1  const CODE_PROJECTS
+  1  const codeGhHeaders
+  1  const CODE_EDIT_RE
+  1  const CODE_TRIGGER_RE
+  0  async function codePendGet(
+  0  async function codePendClear(
+  0  async function codeChainMark(
+  0  async function taskSplit(
+  0  async function devChain(
+  3  /api/code/pending
+  3  /api/code/confirm
+  0  /api/code/clear
+  0  /api/task/split
+  0  /api/dev/chain
+  8  code_mode
+  1  // ---- 对话（SSE 流式）----
+  3  code:pend:
+  0  code:chain:
+  3  codeCreateTempBranch
+  4  codeMergeTempBranch
+ 25  codeDeleteBranch
+ 14  CODE_VERIFY_WORKFLOW
+  8  CODE_DEPLOY_WORKFLOW
+  0  expirationTtl: 3600
+  3  expirationTtl: 600
+  5  signal: T(25000)
+-- const WORK_MODELS = { --
+const WORK_MODELS = {
+  groq: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"],
+  openrouter: [
+    "inclusionai/ling-3.2-flash:free",
+    "particle-ai/particle-1:free",
+    "baidu/ernie-5.5-flash-preview:free",
+    "nvidia/nemotron-3-ultra:free",
+    "google/gemma-4-26b-a4b:free",
+    "nvidia/nemotron-3.5-super-vl:free"
+  ],
+  gemini: ["gemini-3.5-flash-lite"]
+};
+// ===== v100：代码助手（只加不改）=====
+// 不动 WORK_SYSTEM_PROMPT（飞书 / 待办 / 地图 / 文件解读都靠它）和原来的聊天模型轮换。
+// 入口 1：前端「模型」选 OpenRouter → 子模型选「代码助手」；入口 2：POST /api/code。两个入口都要登录。
+// 只用已有的 OPENROUTER_KEYS / GROQ_KEYS / GH_PAT，不需要任何新 API。
+// v101：直接说“改就医伴侣 …” / “改聚合体 …”就自动读该项目的前端 + 后端（只挑相关片段给模型，模型只回修改块），改完问“要推上去吗？”，回“推”才推、回“不推”就丢弃。
+// 推送相关变量（Worker 环境变量，都可选）：CODE_OWNER=能推送的登录账号（默认 AGENT_USER）；CODE_REPOS=允许读写的仓库，逗号分隔（默认 tianxin1300/openmanus-gateway）；
+//   CODE_PUSH_BRANCH=推到哪个分支（默认 main）；CODE_PROTECT=1 才保护 worker.js 不被推（wrangler.toml / .github 永远不推）；CODE_MODELS=想优先用的 OpenRouter 模型名，逗号分隔。
+const CODE_MODEL_ID = "claude-sonnet-4-5";
+const CODE_SYSTEM_PROMPT = "你是一个专业的代码助手，只负责写代码。用户说什么功能，你就直接给完整、可运行的代码，不要只讲思路；改完直接给完整代码（整份文件，不要省略，不要写“其余不变”）。不要删掉原有功能。代码放在带语言标记的 ``` 代码块里，代码块外最多写一两句说明。";
+const CODE_OR_MODELS = [
+-- const CODE_MODEL_ID = --
+const CODE_MODEL_ID = "claude-sonnet-4-5";
+const CODE_SYSTEM_PROMPT = "你是一个专业的代码助手，只负责写代码。用户说什么功能，你就直接给完整、可运行的代码，不要只讲思路；改完直接给完整代码（整份文件，不要省略，不要写“其余不变”）。不要删掉原有功能。代码放在带语言标记的 ``` 代码块里，代码块外最多写一两句说明。";
+const CODE_OR_MODELS = [
+  "particle-ai/particle-1:free",
+  "baidu/ernie-5.5-flash-preview:free",
+  "nvidia/nemotron-3.5-super-vl:free"
+];
+const CODE_GROQ_MODELS = [
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "qwen/qwen3.8-27b"
+];
+const CODE_NVIDIA_MODELS = [
+  "nemotron-3-super-550b-a55b",
+  "nemotron-3.5-super-vl-120b-a12b",
+  "minimax-m3.1-flash",
+  "glm-5-3-flash",
+  "laguna-xs-2.1",
+  "stepfun-step-5-preview",
+  "mistral-large-4",
+  "kimi-k3.1-pro"
+];
+-- codeConfirm 前 60 行 --
+async function codeConfirm(env, user, yes, input = {}) {
+  const scopeRepo = codePendingRepo(env, input.repo);
+  if (!scopeRepo) return { ok: false, reply: "确认请求缺少有效项目仓库，已拒绝操作。" };
+  const pending = await codePendingLoad(env, user, scopeRepo);
+  if (!pending || !Array.isArray(pending.edits) || !pending.edits.length) return { ok: false, reply: "没有待推送的修改（可能放了超过 1 小时，已经过期）。" };
+  const taskId = codeTaskId(pending.task_id) || codeTaskId(input.task_id);
+  if (!codeTaskMatches(pending.task_id, input.task_id)) return { ok: false, conflict: true, status: 409, reply: "task_id 与待审核任务不匹配，已拒绝操作。" };
+  if (["verifying", "repairing", "rolling_back"].includes(pending.status)) return { ok: false, pending: true, reply: "自动测试/修复尚未完成，当前不能接受或拒绝；请等待自动验证结果。" };
+  if (!yes && !codeDeleteConfirmation(input)) return { ok: false, status: 409, confirmation_required: true, reply: "拒绝待处理修改会删除临时分支及其中的未接受改动，必须先明确确认。" };
+  const selectedPaths = Array.isArray(input.accepted_paths) ? new Set(input.accepted_paths.map(String)) : null;
+  if (yes && selectedPaths && !pending.edits.some((edit) => selectedPaths.has(edit.path)) && !codeDeleteConfirmation(input)) return { ok: false, status: 409, confirmation_required: true, reply: "没有接受的文件将删除临时分支及全部未接受改动，必须先明确确认。" };
+  const pendingId = String(input.pending_id || ""), project = String(input.project || ""), operationId = String(input.operation_id || ""), version = Number(input.version);
+  if (!pendingId || !project || !operationId || !Number.isInteger(version)) return { ok: false, msg: "确认请求必须带 pending_id、version、project、operation_id" };
+  const claim = await codeClaimCall(env, user, scopeRepo, "claim", { pending_id: pendingId, version, project, operation_id: operationId, yes });
+  if (claim.replayed && claim.result) return claim.result;
+  if (claim.in_progress) return { ok: false, pending: true, busy: true, replayed: true, reply: claim.msg || "相同操作正在处理，请等待第一次请求完成" };
+  if (!claim.ok || !claim.claimed) return { ok: false, pending: !!claim.pending, conflict: !!claim.conflict, busy: !!claim.busy, reply: claim.msg || "待推送内容已变化，请刷新预览后再操作。" };
+  const selected = selectedPaths;
+  const pend = selected ? { ...claim.pending, edits: claim.pending.edits.filter((e) => selected.has(e.path)) } : claim.pending;
+  const finish = async (status, result, edits) => {
+    const done = await codeClaimCall(env, user, scopeRepo, "finish", { pending_id: pendingId, operation_id: operationId, status, result, edits });
+    const finalResult = done.ok ? (done.result || result) : { ...result, ok: false, pending: true, reply: result.reply + "（状态写入失败，请刷新确认）" };
+    if (taskId) await codeTaskRecord(env, user, scopeRepo, taskId, { status: status === "applied" ? "committed" : status, stage: status === "applied" ? "committed" : status, pending_id: pendingId, operation_id: operationId, commit_sha: finalResult.commit_sha |…
+    return finalResult;
+  };
+  if (!yes) {
+    // v108：丢弃 = 删临时分支（尽力而为，删失败也不把记录留着卡死）→ 一定清掉待处理记录。
+    const removed = await codeDeleteBranch(env, pend.repo, pend.branch);
+    const note = removed.ok ? "临时分支已删除" : removed.status === 404 ? "临时分支本来就不存在" : "⚠️ 临时分支删除失败（" + removed.msg + "），可稍后在 GitHub 手动删 " + pend.branch;
+    return await finish("discarded", { ok: true, discarded: true, consumed: true, status: "discarded", branch_deleted: !!removed.ok, branch_already_gone: removed.status === 404, reply: "好，这次的修改已丢弃：" + note + "，没推到主分支。" }, pend.edits);
+  }
+  if (!pend.edits.length) {
+    const removed = await codeDeleteBranch(env, claim.pending.repo, claim.pending.branch);
+    if (!removed.ok) return await finish("failed", { ok: false, pending: true, status: "failed", reply: "❌ 没有接受的文件，且临时分支删除失败，请重试。" }, claim.pending.edits);
+    return await finish("discarded", { ok: true, discarded: true, consumed: true, status: "discarded", branch_deleted: true, reply: "没有接受的文件，已跳过全部修改并删除临时分支。" }, claim.pending.edits);
+  }
+  try {
+    let paths = [...new Set(pend.edits.map((e) => e.path))];
+    for (const path of paths) {
+      const bad = codePushGuard(env, user, pend.repo, path);
+      if (bad) return await finish("failed", { ok: false, pending: true, reply: "⚠️ 没推送：" + bad }, pend.edits);
+    }
+    const files = {}, shas = {};
+    for (const path of paths) {
+      const g = await codeGetFile(env, pend.repo, path, pend.branch);
+      if (!g.ok || !g.exists) return await finish("conflict", { ok: false, pending: true, conflict: true, reply: "❌ 没推送：重新读 " + path + " 失败" + (g.msg ? "（" + g.msg + "）" : "") + "。修改仍保留，请刷新后重试。" }, pend.edits);
+      files[path] = g.text; shas[path] = g.sha;
+    }
+    let editsForApply = pend.edits;
+    const resolutions = input.conflict_resolutions && typeof input.conflict_resolutions === "object" ? input.conflict_resolutions : {};
+    const resolved = new Set();
+    if (claim.pending.staged_on_branch) {
+      const allPaths = [...new Set(claim.pending.edits.map((e) => e.path))];
+      const accepted = new Set(pend.edits.map((e) => e.path));
+      for (const path of allPaths.filter((p) => !accepted.has(p))) {
+        const base = await codeGetFile(env, pend.repo, path, pend.baseCommit || pend.baseBranch);
+        const current = await codeGetFile(env, pend.repo, path, pend.branch);
+        if (!base.ok || !base.exists || !current.ok || !current.exists) return await finish("failed", { ok: false, pending: true, reply: "拒绝文件 " + path + " 时无法安全恢复基线内容，临时分支仍保留。" }, claim.pending.edits);
+        const restored = await codeUpdateFile(env, pend.repo, path, base.text, "OpenManus: reject " + path, pend.branch, current.sha);
+        if (!restored.ok) return await finish("failed", { ok: false, pending: true, reply: "恢复被拒绝文件失败：" + path + "：" + restored.msg }, claim.pending.edits);
+-- 含 code:pend: 的行 --
+2832: const key = "code:pend:" + user + ":" + scopeRepo;
+2883: try { await env.KV.delete("code:pend:" + user + ":" + scopeRepo); }
+2897: const page = await env.KV.list({ prefix: "code:pend:", cursor });
+
+== frontend/index.html ==
+703183 字节, 7771 行, CRLF=False
+-- <script src=…> --
+<script src="https://cdn.tailwindcss.com">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.3.1/umd/react.production.min.js">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.3.1/umd/react-dom.production.min.js">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js">
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js">
+<script src="app.js">
+<script src="studio.js">
+-- id="wb-…"（工作台）--
+wb-back-log wb-bar wb-both wb-branch wb-branch-preview wb-chain wb-change-details wb-change-list wb-ci wb-close wb-complete wb-deploy wb-devbench wb-discard wb-editor wb-file wb-file-list wb-file-search wb-files wb-front-log wb-history wb-left wb-lint wb-local-preview wb-main wb-mobile-runlogs-final wb-mobile-runlogs-only wb-new-branch wb-open wb-open-logs wb-pages-run-link wb-prev-refresh wb-preview wb-professional-theme wb-project wb-push wb-reload wb-res wb-right wb-run-detail wb-run-detail-content wb-run-detail-links wb-runlogs wb-runlogs-title wb-save wb-state wb-term wb-terminal-separated-panels wb-version-details wb-version-list wb-worker-run-link
+开发台                     15 处，行号 [630, 752, 6128, 6193, 6227, 6241, 6369, 6370]
+renderDeliveryChain      2 处，行号 [7388, 7466]
+wb-both                  5 处，行号 [6250, 6251, 6382, 7604, 7724]
+/api/code/verify         2 处，行号 [7504, 7546]
+/api/code/deploy         3 处，行号 [7504, 7559, 7561]
+/api/code/logs           2 处，行号 [7304, 7331]
+om-code-bar              0 处，行号 []
+composer-inner           4 处，行号 [110, 430, 785, 4607]
+-- 含「开发台」的行（前 6 行）--
+630: /* ---- 开发台（Monaco 编辑器 + 实时预览 + GitHub Actions 运行日志）---- */
+752: <button id="wb-open" class="sec header-action" type="button" title="开发台：在线编辑 index.html / 实时预览 / 终端" aria-label="开发台"><span class="action-icon" aria-hidden="true">⌘</span><span class="action-label">开发台</span></button>
+6128: /* 开发台 · 代码检测：脚本语法 + 重复 id + $("id") 引用不到的元素 + 遗留 console.log */
+6193: if (!code.trim()) { rows.push(["err", "编辑器里没有内容：先打开开发台并读取文件。"]); return show(rows); }
+6227: /* 开发台顶栏在手机上换行显示，避免「代码检测」等按钮被挤出屏幕 */
+6241: /* 统一开发台视觉：中性石墨灰 + 冷蓝强调，所有面板使用同一套设计语言 */
+
+== wrangler.toml ==
+name = "openmanus-gateway"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+keep_vars = true
+[[kv_namespaces]]
+binding = "KV"
+id = "b7af651ce05a42049c6da51921ccbcd7"
+
+[[previews.kv_namespaces]]
+binding = "KV"
+id = "64c76b72f3a24a8a9d0d209e11a154c6"
+
+[[durable_objects.bindings]]
+name = "CODE_CLAIMS"
+class_name = "CodeClaimDO"
+[[durable_objects.bindings]]
+name = "CODE_RUNNER"
+class_name = "CodeRunnerDO"
+
+[[migrations]]
+tag = "code-claims-v1"
+new_sqlite_classes = ["CodeClaimDO"]
+[[migrations]]
+tag = "code-runner-v1"
+new_sqlite_classes = ["CodeRunnerDO"]
+
+[triggers]
+crons = ["0 0 * * *"]
+
+== package.json ==
+{
+  "name": "openmanus-gateway",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "build": "cp worker.js /tmp/openmanus-worker-build-check.mjs && node --check /tmp/openmanus-worker-build-check.mjs && node --check frontend/studio.js && node --check studio.js"
+  }
+}
+
+== 聚焦冒烟测试（仅 tests/code-mode-providers.test.cjs；不是完整 npm test） ==
+node v22.23.5
+退出码 0
+✔ worker and frontend expose only the requested Groq, OpenRouter and NVIDIA model lists (2.894453ms)
+✔ chat experience: prompt restores natural dialogue and frontend hides routine notes (0.463597ms)
+✔ editor delivery: pending work is resumable and deployment state is not overstated (0.715158ms)
+✔ project isolation: code edits use a temporary branch before merging to the base branch (0.848056ms)
+✔ rollback creates a new commit and never force-moves the base branch (0.266458ms)
+✔ workbench review UI: history, branch tree and per-file decisions are wired to backend actions (0.232775ms)
+✔ failed Actions retry re-runs failed jobs on the same run instead of dispatching a new workflow (0.874014ms)
+✔ temporary branch preview is built from the staged branch and uses the Pages branch alias (0.851252ms)
+✔ developer workbench edits only isolated project branches and cannot save directly to main (5.773145ms)
+✔ workbench branch APIs persist project isolation, reject files on branch, and record merge history (1.417161ms)
+✔ workbench branch lookup preserves KV records on transient GitHub errors (0.332251ms)
+✔ project temp branches use readable repo names and decimal timestamps (0.179896ms)
+✔ workbench change review exposes per-file patches and guards branch mutations (0.906836ms)
+✔ web workbench: exposes the local preview control (0.495507ms)
+✔ remote verification: reuses a dispatchable workflow and returns status fields (0.650887ms)
+✔ BUG-07: verification logs preserve file context and expose exact source-line navigation (4.452215ms)
+✔ remote verification UI: green success, red failures, and no invented preview URL (1.003327ms)
+✔ BUG-01: protected media and files never put the login token in URLs or media bodies (0.996924ms)
+✔ BUG-02 and BUG-05: verification inputs are validated, runs are correlated, and polling cannot hang (1.008326ms)
+✔ BUG-03/04/06: push confirmation uses Durable Object atomic claim and idempotent operation fields (1.955327ms)
+✔ Trae batch 1: isolated branches, history/rollback/preview, and file-level decisions (1.312474ms)
+✔ BUG-08: CodeRunnerDO serializes per-user parallel-run claims and owner-only release (39.415283ms)
+✔ persistent runner watchdog polls GitHub and persists terminal state without browser polling (3.972999ms)
+✔ BUG-08: parallel deploy preserves partial dispatch failures and holds lock until remaining run ends (0.410568ms)
+✔ workbench simultaneous start triggers GitHub Actions and renders the full delivery chain (2.815726ms)
+✔ P0-01: local preview is started from the visible control (0.406781ms)
+✔ P0-02/03: expiry and force-clear lock pending before deleting the GitHub branch (1.084728ms)
+✔ force-clear: GitHub branch deletion failure retains DO/KV records and returns failure (1.666667ms)
+[code] pending expiry branch deletion failed; claim retained simulated GitHub failure
+✔ force-clear: frontend keeps preview panel visible and reports failure (27.873592ms)
+✔ CodeClaimDO alarm: expired pending deletes GitHub branch before deleting claim (1.882551ms)
+✔ CodeClaimDO alarm: GitHub deletion failure retains claim and schedules 60-second retry (1.617364ms)
+✔ CodeClaimDO alarm: GitHub 404 is treated as already deleted (1.527937ms)
+✔ codeProject refuses to auto-discard an applying pending operation (0.25103ms)
+✔ CodeClaimDO atomically rejects discard while an accept operation is applying (2.717612ms)
+✔ CodeClaimDO uses a versioned discard lock and only clears the locked pending (2.230601ms)
+✔ persistent runner, KV logs and Pages deployment are wired end to end (2.911464ms)
+✔ codeLLM: only Toter keys produce no fetch calls and no usable reply (1.639215ms)
+✔ codeLLM: OpenRouter code models remain first and Groq models are available as fallback (1.406871ms)
+✔ codeLLM: when both Toter and OpenRouter are configured, call OpenRouter directly (1.167693ms)
+✔ codeLLM: OpenRouter HTTP failures never fall back to Toter (1.13865ms)
+✔ codeLLM: OpenRouter network errors also never fall back to Toter (1.237555ms)
+✔ codeLLM: CODE_MODELS keeps custom-first order and removes duplicates (1.174536ms)
+✔ codeLLM: first usable custom model succeeds without attempting later models (1.141184ms)
+✔ codeLLM: retains the Groq target loop after OpenRouter (1.195746ms)
+✔ ordinary chat: Toter/Toter2 configuration, custom models and endpoints remain available (1.217787ms)
+✔ frontend: without studio initialization, ordinary-chat providers remain available (2.566379ms)
+✔ frontend: code mode shows provider-specific code models and hides Toter aliases (1.415707ms)
+✔ frontend: each legacy blocked selection is repaired to OpenRouter and persisted (5.293068ms)
+✔ frontend: switching off code mode restores buttons and preserves chat model choice (1.647531ms)
+✔ studio.js: syncToggle re-renders providers when code mode changes (1.13385ms)
+✔ studio.js: omStudio state is exposed before eager init (1.12836ms)
+✔ frontend/studio.js: syncToggle re-renders providers when code mode changes (1.018805ms)
+✔ frontend/studio.js: omStudio state is exposed before eager init (1.089257ms)
+✔ local HTTP integration: frontend-style API request reaches the real Worker /api/models route (96.961976ms)
+✔ standalone preview uses the current editor srcdoc without WebContainer (2.798853ms)
+✔ editor wraps long lines and iPad visual viewport resizes the workbench above the keyboard (1.27277ms)
+✔ workbench exposes one Pages/Worker log panel and no fake terminal command UI (3.747778ms)
+✔ delivery chain: generated, verified, submitted, deploying, deployed and live-health states stay distinct (9.051826ms)
+✔ delivery chain: real probePagesHealth logic accepts only HTTP 200 and probes each run once (2.308757ms)
+✔ devbench keeps the editor full-width and opens the independent preview in a separate page (1.292036ms)
+✔ devbench standalone preview keeps independent preview/result and the Pages/Worker run-log panel (2.029444ms)
+✔ ACCEPTANCE WORKBENCH-PROJECT-01: cancelling a dirty project switch preserves the current branch and edits (1.237374ms)
+✔ ACCEPTANCE WORKBENCH-PROJECT-02: switching projects clears old branch state and loads the new project branch (1.767425ms)
+✔ ACCEPTANCE AUTO-01: independent preview is built from the current editor source (1.179505ms)
+✔ ACCEPTANCE AUTO-02: independent preview synchronizes results, status chain and run logs (0.570627ms)
+✔ ACCEPTANCE AUTO-03: Monaco and textarea fallback both wrap long lines without horizontal overflow (1.488593ms)
+✔ ACCEPTANCE AUTO-04: run-log quick action loads history and visual viewport changes update workbench bounds (1.749011ms)
+✔ ACCEPTANCE CHAIN-01: generated state exists before any downstream delivery state (2.136755ms)
+✔ ACCEPTANCE CHAIN-02: submitted state requires a commit or correlated run identifier (4.148788ms)
+✔ ACCEPTANCE CHAIN-03: verified state follows the verification conclusion only (4.293158ms)
+✔ ACCEPTANCE CHAIN-04: deploying state appears only while deployment runs are active (4.181768ms)
+✔ ACCEPTANCE CHAIN-05: deployed state requires both Pages and Worker deployment success (5.643202ms)
+✔ ACCEPTANCE CHAIN-06: online health requires successful deployment and HTTP 200 for its run (5.39595ms)
+✔ ACCEPTANCE.md: ten code acceptance items each map to an executable npm test and exclude manual iPad sign-off (5.456203ms)
+✔ iOS Safari voice input uses MediaRecorder and authenticated server transcription, not Web Speech Recognition (2.404276ms)
+✔ mobile composer auto-grows and app plus terminal follow the visual viewport above the soft keyboard (0.543716ms)
+✔ terminal navigation and shortcut buttons use consistent dimensions and typography (0.366396ms)
+✔ homepage studio exposes a real simultaneous-deploy event button with persisted backend status (0.463477ms)
+✔ homepage mobile layout keeps the header toolbar swipeable and compresses chat cards and composer (0.865939ms)
+✔ workbench history loads on tab open and exposes full both Runner state (0.734944ms)
+✔ dynamic workbench repository registry is sourced only from CODE_REPOS and fails closed (2.06442ms)
+✔ persistent runner watchdog aggregates mixed child results and releases the lock (2.670594ms)
+✔ chat-to-work: homepage code toggle adds selected project to the actual chat completion request (0.983219ms)
+✔ chat-to-work: Worker routes forced chat messages to the selected CODE_REPOS project without keyword guessing (1.300182ms)
+✔ Cron Issue Agent mock E2E: skips a pull request, processes one open Issue, and never exposes tokens (7.328143ms)
+✔ Cron Issue Agent mock E2E: exhausted model pool restores bot:ready without a failure comment (1.907607ms)
+✔ Cron Issue Agent mock E2E: model timeout restores bot:ready without processing another Issue (1.809203ms)
+✔ Cron Issue Agent mock E2E: backend HTTP 504 is treated as a timeout and requeues the same Issue (1.79191ms)
+✔ Cron Issue Agent mock E2E: manually selected closed Issue is rejected before claim or backend call (1.380912ms)
+✔ Cron Issue Agent mock E2E: refuses to mark an ungrounded repository-context response as done (5.373628ms)
+✔ Cron Issue Agent extracts issue-matching code windows beyond the beginning of a large file (2.472252ms)
+✔ Cron Issue Agent: codeLLM rotates existing providers with 60-second per-model timeout and bounded budget (0.873824ms)
+✔ codeLLM: a model timeout is cut at 60 seconds and advances to the next existing provider (1.898801ms)
+✔ codeLLM: exhausted model pool ends after one pass without retrying candidates (1.056215ms)
+ℹ tests 94
+ℹ suites 0
+ℹ pass 94
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 452.839169
+
+== npm run build ==
+退出码 0
+

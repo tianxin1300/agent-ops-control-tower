@@ -1,0 +1,158 @@
+name: cron-issue-agent
+run-name: cron-issue-agent · ${{ github.event_name }} · ${{ github.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Optional issue number; empty means claim the oldest bot:ready issue"
+        required: false
+        type: string
+  # Scheduled polling runs only from the default branch after this PR is merged.
+  # Each invocation claims at most one bot:ready Issue; concurrency prevents overlap.
+  schedule:
+    - cron: "*/30 * * * *"
+  # Draft PR 的工作流尚未进入默认分支，先用分支 push 做隔离联调；不会处理真实 Issue。
+  push:
+    branches:
+      - code/cron-issue-agent-20261128
+      - code/cron-issue-queue-fix-20261129
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: cron-issue-agent-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  preview-smoke:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate preview secrets
+        env:
+          OPENMANUS_API_URL: ${{ secrets.OPENMANUS_API_URL }}
+          OPENMANUS_USER_TOKEN: ${{ secrets.OPENMANUS_USER_TOKEN }}
+        run: |
+          test -n "$OPENMANUS_API_URL" || { echo "::error::Missing OPENMANUS_API_URL secret"; exit 1; }
+          test -n "$OPENMANUS_USER_TOKEN" || { echo "::error::Missing OPENMANUS_USER_TOKEN secret"; exit 1; }
+          API_BASE="$(python3 -c 'import os,urllib.parse; u=urllib.parse.urlparse(os.environ["OPENMANUS_API_URL"].rstrip("/")); print(u.scheme + "://" + u.netloc)')"
+          API_HOST="$(python3 -c 'import os,urllib.parse; print(urllib.parse.urlparse(os.environ["OPENMANUS_API_URL"].rstrip("/")).hostname or "")')"
+          API_PATH="$(python3 -c 'import os,urllib.parse; print(urllib.parse.urlparse(os.environ["OPENMANUS_API_URL"].rstrip("/")).path or "/")')"
+          echo "Configured API host: $API_HOST"
+          echo "Configured API base path: $API_PATH"
+          case "$API_HOST" in
+            openmanus-gateway-pr60-preview.*.workers.dev) ;;
+            *) echo "::error::OPENMANUS_API_URL must point to the PR #60 preview Worker"; exit 1 ;;
+          esac
+          case "$API_PATH" in
+            ""|"/") ;;
+            *) echo "::error::OPENMANUS_API_URL must be the Worker origin only, without /api or another path"; exit 1 ;;
+          esac
+
+      - name: Verify Cron token can call code-mode endpoint
+        env:
+          OPENMANUS_API_URL: ${{ secrets.OPENMANUS_API_URL }}
+          OPENMANUS_USER_TOKEN: ${{ secrets.OPENMANUS_USER_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          API_URL="$(python3 -c 'import os,urllib.parse; u=urllib.parse.urlparse(os.environ["OPENMANUS_API_URL"].rstrip("/")); print(u.scheme + "://" + u.netloc)')"
+          PROMPT="这是 PR #58 的预览联调，不处理真实 Issue。请只回复固定文本 CRON_AGENT_PREVIEW_OK。不要读取仓库文件，不要使用工具，不要修改文件，不要创建 PR 或部署。"
+          BODY="$(jq -nc --arg prompt "$PROMPT" '{model:"claude-sonnet-4-5",provider:"OpenRouter",stream:false,message:$prompt,messages:[{role:"user",content:$prompt}]}')"
+          STATUS="$(curl --silent --show-error --max-time 180 --output /tmp/cron-agent-preview.json --write-out '%{http_code}' "$API_URL/v1/chat/completions" -H 'Content-Type: application/json' -H "Authorization: Bearer $OPENMANUS_USER_TOKEN" --data "$BODY")"
+          if [ "$STATUS" != "200" ]; then
+            echo "::error::Preview Worker returned HTTP $STATUS"
+            echo "Preview response bytes: $(wc -c < /tmp/cron-agent-preview.json)"
+            exit 1
+          fi
+          echo "Preview response bytes: $(wc -c < /tmp/cron-agent-preview.json)"
+          ANSWER="$(jq -r '.choices[0].message.content // .reply // empty' /tmp/cron-agent-preview.json)"
+          test -n "$ANSWER" || { echo "::error::Preview Worker returned an empty completion"; exit 1; }
+          if [[ "$ANSWER" == *"代码模型都没接上"* ]]; then
+            echo "PASS: Cron automation token authenticated; existing codeLLM fallback completed with its explicit model-pool-exhausted response."
+            echo "No provider key or all-model rate-limit/timeout is treated as an auth failure."
+            echo "No Issue was claimed, commented on, relabelled, or modified."
+            exit 0
+          fi
+          if [[ "$ANSWER" != *"CRON_AGENT_PREVIEW_OK"* ]]; then
+            echo "::error::The code-assist route did not return the expected smoke-test marker or model-pool fallback."
+            echo "Preview response characters: ${#ANSWER}"
+            exit 1
+          fi
+          echo "PASS: Cron automation token authenticated and read-only code-assist returned the expected marker."
+          echo "Response characters: ${#ANSWER}"
+          echo "No Issue was claimed, commented on, relabelled, or modified."
+
+  poll-and-process:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify Node 22
+        shell: bash
+        run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(78);"
+
+      - name: Validate configuration
+        env:
+          OPENMANUS_API_URL: ${{ secrets.OPENMANUS_API_URL }}
+          OPENMANUS_USER_TOKEN: ${{ secrets.OPENMANUS_USER_TOKEN }}
+        run: |
+          test -n "$OPENMANUS_API_URL" || { echo "::error::Missing OPENMANUS_API_URL secret"; exit 1; }
+          test -n "$OPENMANUS_USER_TOKEN" || { echo "::error::Missing OPENMANUS_USER_TOKEN secret"; exit 1; }
+
+      - name: Check worker syntax
+        run: node --check .github/scripts/issue-agent.mjs
+
+      - name: Create and mask output canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          echo "SECRET_CANARY=$SECRET_CANARY" >> "$GITHUB_ENV"
+
+      - name: Poll one issue and call code-mode backend
+        id: agent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.inputs.issue_number || '' }}
+          OPENMANUS_API_URL: ${{ secrets.OPENMANUS_API_URL }}
+          OPENMANUS_USER_TOKEN: ${{ secrets.OPENMANUS_USER_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: node .github/scripts/issue-agent.mjs
+
+      - name: Scan Issue Agent logs before artifact publication
+        id: scan-agent-artifact
+        if: always()
+        env:
+          SECRET_CANARY: ${{ env.SECRET_CANARY }}
+          OPENMANUS_USER_TOKEN: ${{ secrets.OPENMANUS_USER_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/secret-canary-scan.mjs --paths agent-logs
+          echo "safe=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload execution log
+        if: ${{ always() && steps.scan-agent-artifact.outputs.safe == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cron-issue-agent-log-${{ github.run_id }}
+          path: agent-logs/
+          if-no-files-found: warn
+          retention-days: 30

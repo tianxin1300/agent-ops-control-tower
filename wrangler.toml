@@ -1,0 +1,45 @@
+name = "openmanus-gateway"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+compatibility_flags = ["fetch_redirect_error"]
+keep_vars = true
+[[kv_namespaces]]
+binding = "KV"
+id = "b7af651ce05a42049c6da51921ccbcd7"
+
+[[previews.kv_namespaces]]
+binding = "KV"
+id = "64c76b72f3a24a8a9d0d209e11a154c6"
+
+[[durable_objects.bindings]]
+name = "CODE_CLAIMS"
+class_name = "CodeClaimDO"
+[[durable_objects.bindings]]
+name = "CODE_RUNNER"
+class_name = "CodeRunnerDO"
+
+[[migrations]]
+tag = "code-claims-v1"
+new_sqlite_classes = ["CodeClaimDO"]
+[[migrations]]
+tag = "code-runner-v1"
+new_sqlite_classes = ["CodeRunnerDO"]
+
+# The only inter-Worker network capability is this dedicated Service Binding.
+# No public global fetch is enabled; other outbound network access remains fail-closed.
+[[services]]
+binding = "MY_GITHUB_MCP"
+service = "my-github-mcp"
+
+[triggers]
+crons = ["0 0 * * *"]
+
+# Persist Worker invocation and custom diagnostics for production troubleshooting.
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+
+[observability.logs]
+enabled = true
+invocation_logs = true
+head_sampling_rate = 1.0

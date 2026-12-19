@@ -1,0 +1,127 @@
+name: verify-llmprobe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: verify-llmprobe-main
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Run live model-provider probes
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out main configuration
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Run authenticated live probe with redacted output
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+
+          const config = fs.readFileSync('frontend/deploy-config.js', 'utf8');
+          const match = config.match(/API_BASE\s*:\s*"([^"]+)"/);
+          if (!match) throw new Error('Could not read API_BASE from frontend/deploy-config.js; no probe requests were sent.');
+
+          const base = new URL(match[1]);
+          if (base.protocol !== 'https:' || base.pathname !== '/' || base.search || base.hash) {
+            throw new Error('Configured API_BASE is not a valid HTTPS origin; no probe requests were sent.');
+          }
+
+          const expectedRevision = 'llmprobe-2026-12-15-provider-fallback-stream-zhipu-both-v3';
+          const expectedProviders = [
+            'Groq', 'Gemini', 'OpenRouter', 'NVIDIA', 'Zhipu',
+            'GitHub Models (retired)', 'Coze', 'Volcano', 'Dify'
+          ];
+
+          function endpoint(meta) {
+            const url = new URL('/api/debug/llmprobe', base);
+            if (meta) url.searchParams.set('meta', '1');
+            return url;
+          }
+
+          function redact(value) {
+            return String(value ?? '')
+              .replace(/Bearer\s+[^\s"'<>]+/gi, 'Bearer [REDACTED]')
+              .replace(/\bsk-[A-Za-z0-9._-]{8,}/g, 'sk-[REDACTED]')
+              .replace(/([A-Za-z0-9_-]{40,})/g, '[REDACTED]')
+              .replace(/\s+/g, ' ')
+              .slice(0, 500);
+          }
+
+          async function request(url, label) {
+            const oidcUrl = new URL(process.env.ACTIONS_ID_TOKEN_REQUEST_URL);
+            oidcUrl.searchParams.set('audience', 'openmanus-llmprobe');
+            const oidcResponse = await fetch(oidcUrl, {
+              headers: { Authorization: 'Bearer ' + process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN },
+              signal: AbortSignal.timeout(15000)
+            });
+            if (!oidcResponse.ok) throw new Error('GitHub Actions OIDC token request failed (HTTP ' + oidcResponse.status + ').');
+            const oidc = await oidcResponse.json();
+            if (!oidc.value) throw new Error('GitHub Actions OIDC token response did not contain a token.');
+            const response = await fetch(url, {
+              method: 'GET',
+              headers: { Authorization: 'Bearer ' + oidc.value },
+              redirect: 'error',
+              signal: AbortSignal.timeout(label === 'preflight' ? 20000 : 420000)
+            });
+            const raw = await response.text();
+            let body;
+            try { body = JSON.parse(raw); } catch { body = null; }
+            return { response, raw, body };
+          }
+
+          (async () => {
+            // The metadata preflight is intentionally non-probing. It prevents an
+            // older deployed Worker from sending a GitHub Models request.
+            const preflight = await request(endpoint(true), 'preflight');
+            if (!preflight.response.ok || !preflight.body?.ok) {
+              throw new Error('Worker probe preflight failed (HTTP ' + preflight.response.status + '); no provider requests were sent. ' + redact(preflight.raw));
+            }
+            if (preflight.body.probe_revision !== expectedRevision ||
+                JSON.stringify(preflight.body.providers) !== JSON.stringify(expectedProviders)) {
+              throw new Error('Deployed Worker does not have the approved retired-provider probe contract; no provider requests were sent.');
+            }
+
+            const result = await request(endpoint(false), 'probe');
+            if (!result.response.ok || !result.body?.ok || !Array.isArray(result.body.rows)) {
+              throw new Error('Live probe endpoint failed (HTTP ' + result.response.status + '). ' + redact(result.raw));
+            }
+
+            const rows = result.body.rows;
+            const expectedRows = ['Groq', 'Gemini', 'OpenRouter', 'NVIDIA', 'Zhipu', 'GitHub Models', 'Coze', 'Volcano', 'Dify'];
+            if (rows.length !== expectedRows.length ||
+                rows.some((row, index) => row.source !== expectedRows[index])) {
+              throw new Error('Probe response provider list/order mismatch; refusing to present incomplete results.');
+            }
+
+            console.log('供应商 | 状态码 | 失败原文');
+            for (const row of rows) {
+              if (row.source === 'GitHub Models' && row.status === 'retired') {
+                console.log('GitHub Models（退役标记） | 未请求 | ' + redact(row.error_raw || '已退役；未发起请求'));
+                continue;
+              }
+              if (row.status === 'not_configured') {
+                console.log(row.source + ' | 未配置/未请求 | ' + redact(row.error_raw || 'not_configured'));
+                continue;
+              }
+              const status = typeof row.status === 'number' ? String(row.status) : String(row.status || 'error');
+              console.log(row.source + ' | ' + status + ' | ' + (row.error_raw ? redact(row.error_raw) : (row.ok ? '—' : '未返回错误原文')));
+              if (row.models_tried) console.log('  尝试模型：' + redact(row.models_tried));
+            }
+            console.log('Probe completed: ' + rows.length + ' entries (8 live providers + 1 retired marker).');
+          })().catch(error => {
+            console.error(redact(error && error.message || error));
+            process.exitCode = 1;
+          });
+          NODE

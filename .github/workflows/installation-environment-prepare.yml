@@ -1,0 +1,161 @@
+name: installation-environment-prepare
+run-name: installation environment prepare · ${{ github.event.inputs.request_id || 'manual' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Approved closed-loop verification request ID"
+        required: true
+        type: string
+      ref:
+        description: "Project branch whose lockfile and tool environment should be prepared"
+        required: false
+        default: main
+        type: string
+      authorize_installation:
+        description: "Explicitly authorize installation for this run"
+        required: true
+        type: choice
+        options:
+          - "no"
+          - "yes"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: installation-environment-prepare
+  cancel-in-progress: false
+
+jobs:
+  installation-authorization-status:
+    if: ${{ inputs.authorize_installation != 'yes' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report missing one-run authorization
+        run: |
+          echo "INSTALLATION_AUTHORIZATION_REQUIRED: explicit one-run installation authorization was not supplied."
+  prepare:
+    # Fail closed: explicit one-run approval is required.
+    if: ${{ inputs.authorize_installation == 'yes' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout authorized ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'main' }}
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore reusable Node tooling
+        id: node-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: installation-node22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-playwright-1.56.1-wrangler-4.169.1-tooling-v2-host-v1
+
+      - name: Install pinned tooling only on cache miss
+        if: steps.node-cache.outputs.cache-hit != 'true'
+        run: npm install --no-save --no-package-lock --no-audit --no-fund @playwright/test@1.56.1 wrangler@4.169.1
+
+      - name: Restore reusable Playwright browsers
+        id: browser-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: installation-playwright-${{ runner.os }}-${{ runner.arch }}-1.56.1-chromium-webkit-host-v1
+
+      - name: Install pinned browsers only on cache miss
+        if: steps.browser-cache.outputs.cache-hit != 'true'
+        run: ./node_modules/.bin/playwright install chromium webkit
+
+      - name: Verify prepared environment and runner libraries
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          ./node_modules/.bin/playwright --version
+          ./node_modules/.bin/wrangler --version
+          test -d ~/.cache/ms-playwright
+          missing=0
+          while IFS= read -r executable; do
+            [ -n "$executable" ] || continue
+            # L4 runs inside the pinned Playwright container, which supplies
+            # WPE/WebKit libraries unavailable on the ubuntu preparation host.
+            case "$executable" in
+              */MiniBrowser) continue ;;
+            esac
+            libs="$(ldd "$executable" 2>/dev/null | awk '/not found/ {print $1}')"
+            if [ -n "$libs" ]; then
+              echo "::error::Runner image lacks browser libraries for $executable: $libs"
+              missing=1
+            fi
+          done < <(find ~/.cache/ms-playwright -type f \( -name chrome -o -name MiniBrowser \))
+          [ "$missing" -eq 0 ] || exit 78
+          echo "INSTALLATION_ENVIRONMENT_PREPARED"
+
+      - name: Publish prepared Node tooling Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr978-node-tooling-${{ hashFiles('package-lock.json') }}
+          path: node_modules/
+          if-no-files-found: error
+          retention-days: 1
+
+  prepare-l4-container:
+    # The L4 consumer runs inside this exact image. Prepare its node_modules
+    # cache in the same runtime instead of crossing the host/container cache
+    # path and cache-version boundary.
+    if: ${{ inputs.authorize_installation == 'yes' }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --ipc=host
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
+    timeout-minutes: 20
+    steps:
+      - name: Checkout authorized ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || 'main' }}
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Restore reusable L4 container Node tooling
+        id: node-cache
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: installation-node22-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}-playwright-1.56.1-wrangler-4.135.0-container-v1
+
+      - name: Install pinned tooling only on cache miss
+        if: steps.node-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: npm install --no-save --no-package-lock --no-audit --no-fund @playwright/test@1.56.1 wrangler@4.135.0
+
+      - name: Verify L4 container tooling and built-in browsers
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          ./node_modules/.bin/playwright --version
+          ./node_modules/.bin/wrangler --version
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const { chromium, webkit } = require('@playwright/test');
+          for (const browser of [chromium, webkit]) {
+            const executable = browser.executablePath();
+            if (!fs.existsSync(executable)) throw new Error(`missing built-in browser: ${executable}`);
+            console.log(`BUILT_IN_BROWSER=${executable}`);
+          }
+          NODE
+          echo "L4_CONTAINER_ENVIRONMENT_PREPARED"

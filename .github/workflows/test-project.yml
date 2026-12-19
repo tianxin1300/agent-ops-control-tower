@@ -1,0 +1,1071 @@
+name: test-project
+run-name: test-project · ${{ inputs.request_id || 'manual' }}
+
+on:
+  # Disposable lifecycle-E2E PRs target e2e/workbench-* base branches.
+  # Exclude them entirely: otherwise each probe PR recursively launches this
+  # full test/build/browser/preview workflow even though its E2E step is skipped.
+  pull_request:
+    branches-ignore:
+      - 'e2e/workbench-*'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "OpenManus workflow correlation id"
+        required: false
+        type: string
+      task_id:
+        description: "OpenManus task id bound to the Gateway Runner log stream"
+        required: false
+        type: string
+      ref:
+        description: "Authorized same-repository branch to validate"
+        required: true
+        default: fix/p0-workbench-preview-cache-20261217
+        type: string
+      authorize_l4:
+        description: "Explicitly authorize isolated Pages/browser L4 for this run"
+        required: true
+        default: "no"
+        type: choice
+        options:
+          - "no"
+          - "yes"
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+concurrency:
+  # Newer commits on the same PR/source branch supersede older validation runs.
+  group: test-project-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast-validation:
+    if: ${{ !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'code/e2e-workbench-')) }}
+    name: L1/L2 impact-based tests (exact SHA evidence)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      l1_files: ${{ steps.plan.outputs.l1_files }}
+      l2_files: ${{ steps.plan.outputs.l2_files }}
+      scope_hash: ${{ steps.plan.outputs.scope_hash }}
+      l3_required: ${{ steps.plan.outputs.l3_required }}
+      l4_required: ${{ steps.plan.outputs.l4_required }}
+      docs_only: ${{ steps.plan.outputs.docs_only }}
+    steps:
+      - name: Checkout full history for exact base-to-head impact analysis
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify Node 22
+        shell: bash
+        run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(78);"
+
+      - name: Build L1/L2 test plan from changed files
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node scripts/ci-test-plan.mjs --base "$BASE_SHA"
+
+      - name: Restore PASS evidence for exact SHA and exact test scope
+        id: evidence-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ci-evidence/layered-validation
+          key: layered-validation-v1-${{ runner.os }}-${{ runner.arch }}-node22-${{ github.sha }}-${{ steps.plan.outputs.scope_hash }}
+
+      - name: Validate reusable evidence manifest
+        id: evidence
+        env:
+          SCOPE_HASH: ${{ steps.plan.outputs.scope_hash }}
+          L1_FILES: ${{ steps.plan.outputs.l1_files }}
+          L2_FILES: ${{ steps.plan.outputs.l2_files }}
+          TASK_ID: ${{ inputs.task_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$TASK_ID" ]]; then
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            echo "Task-bound dispatch requires fresh L1 execution; cached evidence is not a Runner log."
+          elif node - <<'NODE'
+          const fs = require('node:fs');
+          const file = '.ci-evidence/layered-validation/manifest.json';
+          if (!fs.existsSync(file)) process.exit(1);
+          let e;
+          try { e = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { process.exit(1); }
+          const valid = e.contract === 'layered-validation-v1'
+            && e.commitSha === process.env.GITHUB_SHA
+            && e.scopeHash === process.env.SCOPE_HASH
+            && e.status === 'PASS'
+            && JSON.stringify(e.levels) === JSON.stringify(['L1', ...(JSON.parse(process.env.L2_FILES || '[]').length ? ['L2'] : [])])
+            && e.nodeMajor === '22'
+            && e.runnerOS === process.env.RUNNER_OS
+            && e.runnerArch === process.env.RUNNER_ARCH
+            && JSON.stringify(e.l1Files) === process.env.L1_FILES
+            && JSON.stringify(e.l2Files) === process.env.L2_FILES;
+          process.exit(valid ? 0 : 1);
+          NODE
+          then
+            echo "reuse=true" >> "$GITHUB_OUTPUT"
+            echo "REUSED_PASS_EVIDENCE: SHA=$GITHUB_SHA scope=$SCOPE_HASH"
+            echo "REUSED_PASS_EVIDENCE: SHA=$GITHUB_SHA scope=$SCOPE_HASH" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "reuse=false" >> "$GITHUB_OUTPUT"
+            echo "No exact-SHA, exact-scope PASS evidence; executing affected L1/L2 tests."
+          fi
+
+      - name: Create masked output-scan canary
+        if: steps.evidence.outputs.reuse != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          printf 'SECRET_CANARY=%s\n' "$SECRET_CANARY" >> "$GITHUB_ENV"
+
+      - name: Run planned L1/L2 tests without task-bound streaming
+        id: validation
+        if: ${{ steps.plan.outputs.docs_only != 'true' && steps.evidence.outputs.reuse != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.task_id != '') }}
+        env:
+          L1_FILES: ${{ steps.plan.outputs.l1_files }}
+          L2_FILES: ${{ steps.plan.outputs.l2_files }}
+          STREAM_LOGS: "false"
+        shell: bash
+        run: bash scripts/run-test-project-validation.sh
+
+      - name: Record L2 not required for this change
+        if: ${{ always() && steps.plan.outputs.docs_only != 'true' && steps.evidence.outputs.reuse != 'true' && steps.plan.outputs.l2_files == '[]' }}
+        run: |
+          echo "L2_NOT_REQUIRED: no affected module integration scope was identified." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record documentation-only validation
+        if: steps.plan.outputs.docs_only == 'true'
+        run: |
+          echo "DOCS_ONLY: no PR code tests, L3, negative runtime checks or L4 device matrix required." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write PASS evidence manifest
+        if: ${{ success() && steps.plan.outputs.docs_only != 'true' && steps.evidence.outputs.reuse != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.task_id != '') }}
+        env:
+          SCOPE_HASH: ${{ steps.plan.outputs.scope_hash }}
+          L1_FILES: ${{ steps.plan.outputs.l1_files }}
+          L2_FILES: ${{ steps.plan.outputs.l2_files }}
+        run: |
+          mkdir -p .ci-evidence/layered-validation
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const evidence = {
+            contract: 'layered-validation-v1',
+            commitSha: process.env.GITHUB_SHA,
+            scopeHash: process.env.SCOPE_HASH,
+            levels: ['L1', ...(JSON.parse(process.env.L2_FILES || '[]').length ? ['L2'] : [])],
+            l1Files: JSON.parse(process.env.L1_FILES || '[]'),
+            l2Files: JSON.parse(process.env.L2_FILES || '[]'),
+            status: 'PASS',
+            nodeMajor: process.versions.node.split('.')[0],
+            runnerOS: process.env.RUNNER_OS,
+            runnerArch: process.env.RUNNER_ARCH,
+            runId: process.env.GITHUB_RUN_ID,
+            runAttempt: process.env.GITHUB_RUN_ATTEMPT,
+            completedAt: new Date().toISOString()
+          };
+          fs.writeFileSync('.ci-evidence/layered-validation/manifest.json', JSON.stringify(evidence, null, 2) + '\n');
+          NODE
+
+      - name: Save exact-SHA PASS evidence
+        if: ${{ success() && steps.evidence.outputs.reuse != 'true' && !(github.event_name == 'workflow_dispatch' && inputs.task_id != '') }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: .ci-evidence/layered-validation
+          key: layered-validation-v1-${{ runner.os }}-${{ runner.arch }}-node22-${{ github.sha }}-${{ steps.plan.outputs.scope_hash }}
+
+  target-job-negative-merge-branch:
+    name: Target workflow runtime rejection · merge_branch
+    needs: [fast-validation, runner-log-stream]
+    if: ${{ always() && needs.fast-validation.result == 'success' && needs.fast-validation.outputs.l3_required == 'true' && (github.event_name != 'workflow_dispatch' || inputs.task_id == '' || needs.runner-log-stream.result == 'success') }}
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      id-token: write
+    uses: ./.github/workflows/workbench-github-write.yml
+    with:
+      validation_only: true
+      request_id: mcp-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      operation: merge_branch
+
+  target-job-negative-rollback:
+    name: Target workflow runtime rejection · rollback
+    needs: [fast-validation, runner-log-stream]
+    if: ${{ always() && needs.fast-validation.result == 'success' && needs.fast-validation.outputs.l3_required == 'true' && (github.event_name != 'workflow_dispatch' || inputs.task_id == '' || needs.runner-log-stream.result == 'success') }}
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+      id-token: write
+    uses: ./.github/workflows/workbench-github-write.yml
+    with:
+      validation_only: true
+      request_id: mcp-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+      operation: rollback
+
+  l3-e2e:
+    name: L3 integration E2E (GitHub PR lifecycle and approval authorization)
+    needs: [fast-validation, runner-log-stream]
+    if: ${{ always() && needs.fast-validation.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.task_id == '' || needs.runner-log-stream.result == 'success') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'code/e2e-workbench-')) && needs.fast-validation.outputs.l3_required == 'true' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create masked output-scan canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          printf 'SECRET_CANARY=%s\n' "$SECRET_CANARY" >> "$GITHUB_ENV"
+
+      # A disposable GitHub API integration test. It is intentionally limited
+      # to same-repository PRs and never targets main. The generated PR's own
+      # workflow run skips this step to prevent recursive test-PR creation.
+      - name: GitHub branch and pull-request lifecycle E2E
+        if: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes')) && !startsWith(github.head_ref, 'e2e/workbench-') && !startsWith(github.head_ref, 'code/e2e-workbench-')) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes') }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const runKey = `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+            const baseBranch = `e2e/workbench-${runKey}-base`;
+            const headBranch = `e2e/workbench-${runKey}-head`;
+            const filePath = `e2e-workbench-${runKey}.txt`;
+            const markerPath = `e2e-workbench-${runKey}.owner`;
+            const markerContent = `workbench-e2e-owner:${owner}/${repo}:${runKey}\n`;
+            const baseSha = context.payload.pull_request?.head?.sha || context.sha;
+            let baseCreated = false;
+            let headCreated = false;
+            let pullNumber = null;
+            let prPolicyBlocked = false;
+            let failure = null;
+            const mainBefore = (await github.rest.git.getRef({ owner, repo, ref: 'heads/main' })).data.object.sha;
+
+            try {
+              const sourceCommit = await github.rest.git.getCommit({ owner, repo, commit_sha: baseSha });
+              const markerBlob = await github.rest.git.createBlob({
+                owner, repo, content: markerContent, encoding: 'utf-8'
+              });
+              const markerTree = await github.rest.git.createTree({
+                owner, repo, base_tree: sourceCommit.data.tree.sha,
+                tree: [{ path: markerPath, mode: '100644', type: 'blob', sha: markerBlob.data.sha }]
+              });
+              const ownerCommit = await github.rest.git.createCommit({
+                owner, repo, message: `test: E2E branch owner ${runKey}`,
+                tree: markerTree.data.sha, parents: [baseSha]
+              });
+              await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${baseBranch}`, sha: ownerCommit.data.sha });
+              baseCreated = true;
+              await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${headBranch}`, sha: ownerCommit.data.sha });
+              headCreated = true;
+
+              const blob = await github.rest.git.createBlob({
+                owner, repo,
+                content: `GitHub API lifecycle probe for Actions run ${runKey}\n`,
+                encoding: 'utf-8'
+              });
+              const tree = await github.rest.git.createTree({
+                owner, repo,
+                base_tree: ownerCommit.data.tree.sha,
+                tree: [{ path: filePath, mode: '100644', type: 'blob', sha: blob.data.sha }]
+              });
+              const commit = await github.rest.git.createCommit({
+                owner, repo,
+                message: `test: disposable workbench E2E ${runKey}`,
+                tree: tree.data.sha,
+                parents: [ownerCommit.data.sha]
+              });
+              await github.rest.git.updateRef({
+                owner, repo, ref: `heads/${headBranch}`,
+                sha: commit.data.sha, force: false
+              });
+
+              try {
+                const canary = process.env.SECRET_CANARY;
+                if (!canary || canary.length < 32) throw new Error('Secret canary missing; refusing PR publication.');
+                const prTitle = `[E2E cleanup] workbench GitHub API ${runKey}`;
+                const prBody = 'Disposable integration-test PR. This PR is created and closed by the workflow; it must never be merged.';
+                if (prTitle.includes(canary) || prBody.includes(canary)) {
+                  throw new Error('Secret canary detected in PR title/body; refusing PR publication.');
+                }
+                const pull = await github.rest.pulls.create({
+                  owner, repo,
+                  title: prTitle,
+                  head: headBranch,
+                  base: baseBranch,
+                  body: prBody
+                });
+                pullNumber = pull.data.number;
+                core.info(`Created disposable PR #${pullNumber} between ${headBranch} and ${baseBranch}`);
+                const check = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+                if (check.data.state !== 'open' || check.data.merged) {
+                  throw new Error('Disposable PR did not enter the expected open, unmerged state');
+                }
+              } catch (error) {
+                if (error.status === 403 && /not permitted to create or approve pull requests/i.test(error.message)) {
+                  prPolicyBlocked = true;
+                  core.warning('Branch/write E2E succeeded, but PR creation is blocked by the repository Actions setting "Allow GitHub Actions to create and approve pull requests".');
+                } else {
+                  throw error;
+                }
+              }
+            } catch (error) {
+              failure = error;
+            } finally {
+              if (pullNumber !== null) {
+                try {
+                  await github.rest.pulls.update({ owner, repo, pull_number: pullNumber, state: 'closed' });
+                  const closed = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+                  if (closed.data.state !== 'closed' || closed.data.merged) {
+                    throw new Error(`PR #${pullNumber} was not closed without merging`);
+                  }
+                } catch (error) {
+                  failure = failure || error;
+                  core.error(`Failed to close disposable PR #${pullNumber}: ${error.message}`);
+                }
+              }
+              for (const [branch, created] of [[headBranch, headCreated], [baseBranch, baseCreated]]) {
+                if (!created) continue;
+                try {
+                  await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+                } catch (error) {
+                  failure = failure || error;
+                  core.error(`Failed to delete disposable branch ${branch}: ${error.message}`);
+                }
+              }
+              try {
+                const mainAfter = (await github.rest.git.getRef({ owner, repo, ref: 'heads/main' })).data.object.sha;
+                if (mainAfter !== mainBefore) {
+                  throw new Error(`main moved during E2E: before=${mainBefore}, after=${mainAfter}`);
+                }
+              } catch (error) {
+                failure = failure || error;
+              }
+            }
+
+            if (failure) {
+              const status = Number(failure.status || failure.response?.status || 0);
+              const code = String(failure.code || "");
+              if (status === 429 || status >= 500 || ["ECONNRESET", "ETIMEDOUT", "ENOTFOUND", "ECONNREFUSED", "EAI_AGAIN"].includes(code)) {
+                core.error(`EXTERNAL_SERVICE_UNAVAILABLE: GitHub API E2E dependency failed (status=${status || "network"}, code=${code || "unknown"}).`);
+              } else if (status === 401 || status === 403) {
+                core.error(`ENVIRONMENT_BLOCKED: GitHub API E2E permission/authentication failure (status=${status}).`);
+              } else {
+                core.error("L3_E2E_ASSERTION_FAILURE: inspect the failing assertion and API response before attributing a code defect.");
+              }
+              throw failure;
+            }
+            core.info('PASS: disposable branches and test commit were created and deleted; main SHA remained unchanged.');
+            if (prPolicyBlocked) core.warning('PR create/close E2E remains unverified until the repository Actions setting is enabled.');
+            else core.info('PASS: disposable PR was created, verified open/unmerged, and closed.');
+
+# Re-trigger GitHub API lifecycle verification after repository Actions PR policy was enabled.
+
+      # Exercise real PR creation and the owner-approval gate without ever merging into main.
+      # The controlled merge Relay is held pending here; shell contract tests cover its SHA-locked merge path.
+      - name: Workbench PR creation and owner approval authorization GitHub API E2E
+        if: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes')) && !startsWith(github.head_ref, 'code/e2e-workbench-')) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes') }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const vm = require('node:vm');
+            const runKey = `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const headBranch = `code/e2e-workbench-${runKey}-head`;
+            const casHeadBranch = `code/e2e-workbench-${runKey}-cas`;
+            const filePath = `e2e-workbench-${runKey}.txt`;
+            const casFilePath = `e2e-workbench-cas-${runKey}.txt`;
+            const mainBefore = (await github.rest.git.getRef({ owner, repo, ref: 'heads/main' })).data.object.sha;
+            // GitHub may transiently reject a just-created commit's ref with 422.
+            // Re-read the ref and retry only while it is absent; never overwrite a different SHA.
+            const createRefWithRetry = async (ref, sha) => {
+              let lastError = null;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                try {
+                  await github.rest.git.createRef({ owner, repo, ref, sha });
+                  return;
+                } catch (error) {
+                  lastError = error;
+                  if (error.status !== 422) throw error;
+                  try {
+                    const refName = String(ref).startsWith("refs/") ? String(ref).slice(5) : String(ref);
+                    const existing = await github.rest.git.getRef({ owner, repo, ref: refName });
+                    if (existing.data.object.sha === sha) {
+                      core.info(`Ref ${ref} already points to the expected SHA; treating creation as idempotent.`);
+                      return;
+                    }
+                    throw new Error(`Ref ${ref} already exists at unexpected SHA ${existing.data.object.sha}.`);
+                  } catch (readError) {
+                    if (readError.status !== 404) throw readError;
+                  }
+                  if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 300 * attempt));
+                }
+              }
+              throw lastError || new Error(`Could not create ref ${ref}.`);
+            };
+            let headCreated = false, casHeadCreated = false, pullNumber = null;
+            let simulateConflict = false, mergeDispatchInputs = null, history = [], failure = null;
+            const worker = fs.readFileSync('worker.js', 'utf8');
+            const start = worker.indexOf('function codeGitRefUrl(');
+            const end = worker.indexOf('const codeHistoryKey =', start);
+            const mergeStart = worker.indexOf('async function codeWorkbenchBranchMergeUnlocked(');
+            const mergeEnd = worker.indexOf('async function codeMemoryAppend(', mergeStart);
+            const taskHelpersStart = worker.indexOf('const CODE_TASK_ID_RE =');
+            const taskHelpersEnd = worker.indexOf('const codeTaskKey =', taskHelpersStart);
+            const taskKeyStart = worker.indexOf('const codeTaskKey =');
+            const taskKeyEnd = worker.indexOf('\n', taskKeyStart);
+            const taskRecordStart = worker.indexOf('async function codeTaskRecord(');
+            const taskLoadEnd = worker.indexOf('\n\nasync function codeVerifyStart', taskRecordStart);
+            if (start < 0 || end <= start || mergeStart < 0 || mergeEnd <= mergeStart ||
+                taskHelpersStart < 0 || taskHelpersEnd <= taskHelpersStart ||
+                taskKeyStart < 0 || taskKeyEnd <= taskKeyStart ||
+                taskRecordStart < 0 || taskLoadEnd <= taskRecordStart ||
+                !worker.slice(mergeStart, mergeEnd).includes('codeWorkbenchBranchApproveUnlocked')) {
+              throw new Error('Could not isolate Worker PR/approval helpers and task identity/lookup helpers');
+            }
+            const ghApi = async (_env, url, options = {}) => {
+              try {
+                const method = options.method || 'GET';
+                const refMatch = url.match(/\/git\/refs?\/(.+)$/);
+                if (refMatch && method === 'GET') {
+                  const ref = decodeURIComponent(refMatch[1]);
+                  const response = await github.rest.git.getRef({ owner, repo, ref });
+                  return { ok: true, status: response.status, data: response.data };
+                }
+                if (refMatch && method === 'PATCH') {
+                  const ref = decodeURIComponent(refMatch[1]);
+                  const body = JSON.parse(options.body || '{}');
+                  const response = await github.rest.git.updateRef({ owner, repo, ref, sha: body.sha, force: body.force === true });
+                  return { ok: true, status: response.status, data: response.data };
+                }
+                const response = await github.request({
+                  method, url, headers: options.headers || {},
+                  ...(options.body ? { data: JSON.parse(options.body) } : {})
+                });
+                return { ok: true, status: response.status, data: response.data };
+              } catch (error) {
+                return { ok: false, status: error.status || 0, msg: error.message, data: error.response && error.response.data };
+              }
+            };
+            const sandbox = {
+              URL, Date, Math, JSON, TextEncoder, TextDecoder, crypto: require('node:crypto').webcrypto,
+              rand: () => runKey.slice(-8),
+              codeVerifyRef: value => /^[A-Za-z0-9._/-]{1,120}$/.test(String(value)) ? String(value) : null,
+              codeRepoOk: () => true, codePushGuard: () => '',
+              codeDeleteConfirmation: body => !!(body && body.confirm_delete === true),
+              codeWorkbenchBranchKey: () => 'e2e-workbench-record',
+              codeHistoryLoad: async () => history,
+              codeHistorySave: async (_env, _user, rows) => { history.splice(0, history.length, ...rows); },
+              codePathOk: path => typeof path === 'string' && !!path && !path.startsWith('/') && !path.split('/').some(part => !part || part === '.' || part === '..'),
+              codePathProtected: path => /(^|\/)\.git(?:\/|$)|(^|\/)\.env(?:$|[.\/])|(^|\/)(?:secrets?|credentials?|private|certs?|certificates?|keys?|tokens?|backups?)(?:\/|$)|(^|\/)(?:id_rsa|id_ed25519|id_ecdsa|credentials\.json|service-account[^/]*\.json)$|\.(?:pem|p12|pfx|key|keystore|jks)$|(^|\/)[^/]*\.(?:secret|token|credentials)(?:\.[^/]*)?$|_\.key|_token_|_secret[^/]*$/i.test(String(path || '')),
+              codeGhApi: ghApi,
+              codeGitRefUrl: (r, ref) => `https://api.github.com/repos/${r}/git/ref/${String(ref).split('/').map(encodeURIComponent).join('/')}`,
+              codeMcpRequestId: async (_user, _taskId, _name, args) => 'mcp-' + (args && args.target_inputs && args.target_inputs.operation === 'merge_pr' ? 'f' : 'e').repeat(48),
+              codeOwnerGuard: () => '',
+              codeWorkbenchExecutionContext: () => ({ operation: 'workbench.branch.merge' }),
+              codeWorkbenchExecutionEvidence: async (_env, _user, _repo, _taskId, branch) => {
+                const branchRef = await ghApi(null, `https://api.github.com/repos/${owner}/${repo}/git/ref/heads/${branch}`);
+                return { ok: branchRef.ok, execution_sha: String(branchRef.data && branchRef.data.object && branchRef.data.object.sha || ""),
+                  run_id: 'e2e-' + runKey, test_conclusion: 'success', delivery_conclusion: 'success',
+                  log_delivery_complete: true, log_sequence: 4 };
+              },
+              codeWorkbenchPolicyEvaluate: () => ({ ok: true, allowed: true, decision: 'allow' }),
+              codeTaskManifestNormalize: value => value,
+              codeTaskManifestAllowsPath: (manifest, path) => !!manifest && Array.isArray(manifest.allowed_paths) && manifest.allowed_paths.includes(path),
+              codeMcpCall: async (_env, _user, _repo, _taskId, _name, args) => {
+                const inputs = args && args.target_inputs || {};
+                if (inputs.operation === 'create_pr') {
+                  if (simulateConflict) return { ok: false, status: 409, conflict: true, msg: 'controlled Relay rejected stale base SHA' };
+                  const listed = await github.rest.pulls.list({ owner, repo, head: `${owner}:${inputs.branch}`, state: 'open', per_page: 100 });
+                  let pull = listed.data.find(item => item.base.ref === inputs.base_ref);
+                  if (!pull) {
+                    const created = await github.rest.pulls.create({
+                      owner, repo, head: inputs.branch, base: inputs.base_ref,
+                      title: inputs.title || `[E2E cleanup] Workbench PR ${runKey}`,
+                      body: inputs.body || 'Disposable Workbench PR lifecycle probe. This PR must be closed without merging.'
+                    });
+                    pull = created.data;
+                  }
+                  pullNumber = pull.number;
+                  return { ok: true, status: 200, text: JSON.stringify({
+                    status: 'completed', conclusion: 'success', commit_sha: inputs.expected_head_sha,
+                    pr_number: pull.number, pr_url: pull.html_url
+                  }) };
+                }
+                if (inputs.operation === 'merge_pr') {
+                  mergeDispatchInputs = inputs;
+                  return { ok: true, status: 200, text: JSON.stringify({ status: 'in_progress', conclusion: null, merged: false }) };
+                }
+                return { ok: false, status: 501, msg: 'Unexpected E2E Relay operation: ' + String(inputs.operation || '') };
+              }
+            };
+            vm.runInNewContext(
+              worker.slice(start, end) + '\n' + worker.slice(taskHelpersStart, taskHelpersEnd) +
+              '\n' + worker.slice(taskKeyStart, taskKeyEnd) +
+              '\n' + worker.slice(taskRecordStart, taskLoadEnd) +
+              '\n' + worker.slice(mergeStart, mergeEnd) +
+              '\nglobalThis.__workbenchMerge = codeWorkbenchBranchMergeUnlocked; globalThis.__workbenchApprove = codeWorkbenchBranchApproveUnlocked;',
+              sandbox
+            );
+            const makeTaskRecord = (taskId, taskBranch, baseSha, paths) => ({
+              owner_user: 'tianxin1300', repo: `${owner}/${repo}`, task_id: taskId,
+              task_manifest: {
+                version: 1, objective: 'Exercise Workbench PR creation and owner approval authorization',
+                base_ref: 'main', allowed_paths: paths,
+                expected_outputs: ['Accepted staged file appears in a PR'],
+                exit_checks: ['PR remains open until explicit merge Relay completion']
+              },
+              checkpoint: {
+                version: 1, branch: taskBranch, base_ref: 'main', base_sha: baseSha,
+                files: Object.fromEntries(paths.map(path => [path, { base_sha: baseSha }]))
+              }
+            });
+            const makeEnv = (recordRef, taskRef) => ({ KV: {
+              get: async key => key === 'e2e-workbench-record' ? recordRef.value : String(key).startsWith('code:task:') ? taskRef.value : null,
+              delete: async key => { if (key === 'e2e-workbench-record') recordRef.value = null; else if (String(key).startsWith('code:task:')) taskRef.value = null; },
+              put: async (key, value) => { if (key === 'e2e-workbench-record') recordRef.value = JSON.parse(value); else if (String(key).startsWith('code:task:')) taskRef.value = JSON.parse(value); }
+            } });
+            try {
+              const mainCommit = await github.rest.git.getCommit({ owner, repo, commit_sha: mainBefore });
+              const blob = await github.rest.git.createBlob({ owner, repo, content: `Worker PR E2E ${runKey}\n`, encoding: 'utf-8' });
+              const tree = await github.rest.git.createTree({
+                owner, repo, base_tree: mainCommit.data.tree.sha,
+                tree: [{ path: filePath, mode: '100644', type: 'blob', sha: blob.data.sha }]
+              });
+              const headCommit = await github.rest.git.createCommit({
+                owner, repo, message: `test: Workbench PR E2E ${runKey}`,
+                tree: tree.data.sha, parents: [mainBefore]
+              });
+              await createRefWithRetry(`refs/heads/${headBranch}`, headCommit.data.sha);
+              headCreated = true;
+              const taskId = `task-e2e-${runKey}`;
+              const recordRef = { value: { project: 'e2e', repo: `${owner}/${repo}`, branch: headBranch, baseBranch: 'main', baseCommit: mainBefore, task_id: taskId, status: 'active' } };
+              const taskRef = { value: makeTaskRecord(taskId, headBranch, mainBefore, [filePath]) };
+              const workbenchEnv = makeEnv(recordRef, taskRef);
+              const created = await sandbox.__workbenchMerge(
+                workbenchEnv, 'tianxin1300',
+                { repo: `${owner}/${repo}`, branch: headBranch, task_id: taskId, accepted_paths: [filePath], summary: `Workbench PR E2E ${runKey}` }
+              );
+              if (!created.ok || !created.awaiting_approval || !created.pr_number || !created.pr_url) {
+                throw new Error('Worker did not create an approval-gated PR: ' + JSON.stringify(created));
+              }
+              const openPr = await github.rest.pulls.get({ owner, repo, pull_number: created.pr_number });
+              if (openPr.data.state !== 'open' || openPr.data.merged || openPr.data.base.ref !== 'main' ||
+                  openPr.data.head.ref !== headBranch || openPr.data.head.sha !== headCommit.data.sha) {
+                throw new Error('Created PR does not match the exact expected main/head SHA contract.');
+              }
+              const approval = await sandbox.__workbenchApprove(
+                workbenchEnv, 'tianxin1300',
+                { repo: `${owner}/${repo}`, branch: headBranch, task_id: taskId, pr_number: created.pr_number,
+                  expected_head_sha: headCommit.data.sha, confirm_pr_merge: true }
+              );
+              if (!approval.ok || !approval.pending || approval.merged !== false) {
+                throw new Error('Owner approval did not remain pending behind the controlled merge Relay: ' + JSON.stringify(approval));
+              }
+              if (recordRef.value.status !== 'pr_merge_pending' || recordRef.value.approval_status !== 'approved_pending') {
+                throw new Error('Approval intent was not durably recorded before merge completion.');
+              }
+              if (!mergeDispatchInputs || mergeDispatchInputs.operation !== 'merge_pr' ||
+                  mergeDispatchInputs.approver !== 'tianxin1300' || mergeDispatchInputs.confirm_main_write !== 'yes' ||
+                  mergeDispatchInputs.expected_head_sha !== headCommit.data.sha ||
+                  mergeDispatchInputs.expected_base_sha !== mainBefore ||
+                  String(mergeDispatchInputs.pr_number) !== String(created.pr_number)) {
+                throw new Error('Controlled merge Relay did not receive the exact owner/head/base/PR authorization contract.');
+              }
+              if (history.length !== 0) throw new Error('A pending approval must not create merge history.');
+              const stillOpen = await github.rest.pulls.get({ owner, repo, pull_number: created.pr_number });
+              if (stillOpen.data.state !== 'open' || stillOpen.data.merged) throw new Error('Pending approval unexpectedly merged the PR.');
+              core.info(`PASS: PR #${created.pr_number} was created on exact SHA, owner approval was durably recorded, merge Relay remained pending, and main was not changed.`);
+
+              const casBlob = await github.rest.git.createBlob({ owner, repo, content: `CAS head ${runKey}\n`, encoding: 'utf-8' });
+              const casTree = await github.rest.git.createTree({
+                owner, repo, base_tree: mainCommit.data.tree.sha,
+                tree: [{ path: casFilePath, mode: '100644', type: 'blob', sha: casBlob.data.sha }]
+              });
+              const casCommit = await github.rest.git.createCommit({
+                owner, repo, message: `test: Workbench CAS E2E ${runKey}`,
+                tree: casTree.data.sha, parents: [mainBefore]
+              });
+              await createRefWithRetry(`refs/heads/${casHeadBranch}`, casCommit.data.sha);
+              casHeadCreated = true;
+              const casBaseBranch = 'main';
+              const waitForComparePath = async (base, head, expectedPath) => {
+                const compareUrl = `https://api.github.com/repos/${owner}/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`;
+                let lastCompare = null;
+                for (let attempt = 1; attempt <= 12; attempt++) {
+                  lastCompare = await ghApi(null, compareUrl);
+                  if (lastCompare.ok && (lastCompare.data.files || []).some(change => change.filename === expectedPath)) {
+                    core.info(`PASS: GitHub compare exposed ${expectedPath} after ${attempt} poll(s).`);
+                    return;
+                  }
+                  if (attempt < 12) await new Promise(resolve => setTimeout(resolve, 1000));
+                }
+                throw new Error(`GitHub compare did not expose expected disposable file ${expectedPath} after 12 polls; status=${lastCompare && lastCompare.status || "unknown"}.`);
+              };
+              await waitForComparePath(casBaseBranch, casHeadBranch, casFilePath);
+              const casTaskId = `task-e2e-cas-${runKey}`;
+              const casRecordRef = { value: { project: 'e2e-cas', repo: `${owner}/${repo}`, branch: casHeadBranch, baseBranch: 'main', baseCommit: mainBefore, task_id: casTaskId, status: 'active' } };
+              const casTaskRef = { value: makeTaskRecord(casTaskId, casHeadBranch, mainBefore, [casFilePath]) };
+              const casEnv = makeEnv(casRecordRef, casTaskRef);
+              simulateConflict = true;
+              const casResult = await sandbox.__workbenchMerge(
+                casEnv, 'tianxin1300',
+                { repo: `${owner}/${repo}`, branch: casHeadBranch, task_id: casTaskId, accepted_paths: [casFilePath] }
+              );
+              if (casResult.ok || !casResult.conflict || casResult.status !== 409 || casRecordRef.value === null) {
+                throw new Error('Stale base SHA was not surfaced as a retained, retryable PR conflict: ' + JSON.stringify(casResult));
+              }
+              if (history.length !== 0) throw new Error('A PR creation conflict must not create merge history.');
+              core.info('PASS: stale base SHA conflict is surfaced and the disposable branch record is retained.');
+            } catch (error) {
+              failure = error;
+            } finally {
+              if (pullNumber !== null) {
+                try {
+                  await github.rest.pulls.update({ owner, repo, pull_number: pullNumber, state: 'closed' });
+                  const closed = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+                  if (closed.data.state !== 'closed' || closed.data.merged) throw new Error('Disposable PR was not closed without merging.');
+                } catch (error) { failure = failure || error; core.error(`Failed to close disposable PR #${pullNumber}: ${error.message}`); }
+              }
+              for (const [name, created] of [[headBranch, headCreated], [casHeadBranch, casHeadCreated]]) {
+                if (!created) continue;
+                try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${name}` }); }
+                catch (error) { if (error.status !== 404) { failure = failure || error; core.error(`Failed to delete disposable branch ${name}: ${error.message}`); } }
+              }
+              try {
+                const mainAfter = (await github.rest.git.getRef({ owner, repo, ref: 'heads/main' })).data.object.sha;
+                if (mainAfter !== mainBefore) failure = failure || new Error(`main changed during PR/approval E2E: ${mainBefore} -> ${mainAfter}`);
+              } catch (error) { failure = failure || error; }
+            }
+            if (failure) {
+              const status = Number(failure.status || failure.response?.status || 0);
+              const code = String(failure.code || '');
+              if (status === 429 || status >= 500 || ['ECONNRESET', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNREFUSED', 'EAI_AGAIN'].includes(code)) {
+                core.error(`EXTERNAL_SERVICE_UNAVAILABLE: GitHub API E2E dependency failed (status=${status || 'network'}, code=${code || 'unknown'}).`);
+              } else if (status === 401 || status === 403) {
+                core.error(`ENVIRONMENT_BLOCKED: GitHub API E2E permission/authentication failure (status=${status}).`);
+              } else {
+                core.error('L3_E2E_ASSERTION_FAILURE: inspect the failing PR/approval assertion and API response.');
+              }
+              throw failure;
+            }
+  cleanup-l3-artifacts:
+    name: Reclaim this run's owned L3 refs after success, failure, or cancellation
+    needs: l3-e2e
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Close owned probe PR and delete exact run-owned refs
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const repository = `${owner}/${repo}`;
+            const runKey = `${context.runId}-${process.env.GITHUB_RUN_ATTEMPT || '1'}`;
+            const markerPath = `e2e-workbench-${runKey}.owner`;
+            const markerContent = `workbench-e2e-owner:${repository}:${runKey}\n`;
+            const baseBranch = `e2e/workbench-${runKey}-base`;
+            const headBranch = `e2e/workbench-${runKey}-head`;
+            const branches = [
+              headBranch,
+              baseBranch,
+              `code/e2e-workbench-merge-${runKey}-head`,
+              `e2e-workbench-merge-${runKey}-base`,
+              `code/e2e-workbench-cas-${runKey}-head`,
+              `e2e-workbench-cas-${runKey}-base`
+            ];
+            const initialRefs = new Map();
+            const failures = [];
+
+            async function hasRunMarker(branch) {
+              try {
+                const marker = await github.rest.repos.getContent({
+                  owner, repo, path: markerPath, ref: branch
+                });
+                return marker.data.encoding === 'base64' &&
+                  Buffer.from(marker.data.content, 'base64').toString('utf8') === markerContent;
+              } catch (error) {
+                if (error.status === 404) return false;
+                throw error;
+              }
+            }
+
+            for (const branch of branches) {
+              try {
+                const response = await github.rest.repos.getBranch({ owner, repo, branch });
+                if (await hasRunMarker(branch)) {
+                  initialRefs.set(branch, response.data.commit.sha);
+                  core.info(`Verified run ${runKey} ownership marker on ${branch} at ${response.data.commit.sha}.`);
+                } else {
+                  core.warning(`Leaving ${branch}: exact run ownership marker is absent.`);
+                }
+              } catch (error) {
+                if (error.status === 404) {
+                  core.info(`${branch} is already absent.`);
+                } else {
+                  failures.push(`${branch}: ${error.message}`);
+                  core.error(`Could not verify ${branch}: ${error.message}`);
+                }
+              }
+            }
+
+            let openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            for (const pr of openPRs) {
+              const isThisRunProbe =
+                pr.head.repo?.full_name === repository &&
+                pr.head.ref === headBranch &&
+                pr.base.repo?.full_name === repository &&
+                pr.base.ref === baseBranch &&
+                pr.title === `[E2E cleanup] workbench GitHub API ${runKey}` &&
+                await hasRunMarker(headBranch) &&
+                await hasRunMarker(baseBranch);
+              if (!isThisRunProbe) continue;
+
+              try {
+                await github.rest.pulls.update({
+                  owner, repo, pull_number: pr.number, state: 'closed'
+                });
+                const closed = await github.rest.pulls.get({
+                  owner, repo, pull_number: pr.number
+                });
+                if (closed.data.state !== 'closed' || closed.data.merged) {
+                  throw new Error(`PR #${pr.number} was not closed without merging.`);
+                }
+                core.info(`Closed run-owned, unmerged E2E PR #${pr.number}.`);
+              } catch (error) {
+                failures.push(`PR #${pr.number}: ${error.message}`);
+                core.error(`Could not close run-owned E2E PR #${pr.number}: ${error.message}`);
+              }
+            }
+
+            openPRs = await github.paginate(github.rest.pulls.list, {
+              owner, repo, state: 'open', per_page: 100
+            });
+            for (const branch of branches) {
+              const expectedSha = initialRefs.get(branch);
+              if (!expectedSha) continue;
+              if (openPRs.some(pr =>
+                (pr.head.repo?.full_name === repository && pr.head.ref === branch) ||
+                (pr.base.repo?.full_name === repository && pr.base.ref === branch)
+              )) {
+                core.warning(`Leaving ${branch}: it is still referenced by an open PR.`);
+                continue;
+              }
+
+              try {
+                const latest = await github.rest.repos.getBranch({ owner, repo, branch });
+                if (
+                  latest.data.commit.sha !== expectedSha ||
+                  latest.data.protected ||
+                  !(await hasRunMarker(branch))
+                ) {
+                  core.warning(`Leaving ${branch}: its SHA, protection state, or ownership marker changed.`);
+                  continue;
+                }
+                await github.rest.git.deleteRef({ owner, repo, ref: `heads/${branch}` });
+                core.info(`Deleted run-owned E2E ref ${branch} at exact SHA ${expectedSha}.`);
+              } catch (error) {
+                if (error.status === 404) {
+                  core.info(`${branch} disappeared before cleanup.`);
+                } else {
+                  failures.push(`${branch}: ${error.message}`);
+                  core.error(`Could not delete run-owned E2E ref ${branch}: ${error.message}`);
+                }
+              }
+            }
+
+            const mainSha = (await github.rest.git.getRef({
+              owner, repo, ref: 'heads/main'
+            })).data.object.sha;
+            core.info(`Run ${runKey} cleanup finished; main currently points to ${mainSha}.`);
+            if (failures.length) {
+              core.setFailed(`${failures.length} run-owned E2E cleanup operation(s) failed.`);
+            }
+
+  runner-log-delivery-gate:
+    name: Runner log delivery outcome gate
+    needs: runner-log-stream
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.task_id != '' && needs.runner-log-stream.outputs.delivery_result == 'failed' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Mark log delivery failure independently from the test result
+        env:
+          TEST_RESULT: ${{ needs.runner-log-stream.outputs.test_result }}
+        run: |
+          echo "CODE_TEST_RESULT: ${TEST_RESULT:-unknown}"
+          echo "RUNNER_LOG_DELIVERY_RESULT: failed"
+          if [[ "${TEST_RESULT:-unknown}" == "passed" ]]; then
+            echo "Attribution: tests passed; Runner log delivery failed."
+          elif [[ "${TEST_RESULT:-unknown}" == "failed" ]]; then
+            echo "Attribution: tests failed and Runner log delivery failed independently."
+          else
+            echo "Attribution: Runner log delivery failed; test result is unavailable."
+          fi
+          exit 1
+
+  l4-device-matrix:
+    name: L4 browser, device and local server matrix
+    needs: [fast-validation, runner-log-stream]
+    if: ${{ always() && needs.fast-validation.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.task_id == '' || needs.runner-log-stream.result == 'success') && !(github.event_name == 'pull_request' && startsWith(github.head_ref, 'code/e2e-workbench-')) && needs.fast-validation.outputs.l4_required == 'true' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes')) }}
+    runs-on: ubuntu-24.04
+    container:
+      image: mcr.microsoft.com/playwright:v1.56.1-noble@sha256:f1e7e01021efd65dd1a2c56064be399f3e4de00fd021ac561325f2bfbb2b837a
+      options: --ipc=host
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Restore prepared Playwright cache for local browser validation
+        uses: ./.github/actions/installation-cache
+        with:
+          wrangler: false
+          playwright: true
+          container_runtime: true
+
+      - name: Create masked output-scan canary
+        id: output-canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          printf 'SECRET_CANARY=%s\n' "$SECRET_CANARY" >> "$GITHUB_ENV"
+
+      - name: Start local Gateway and frontend server
+        shell: bash
+        run: |
+          set -euo pipefail
+          PORT=3000 HOST=127.0.0.1 node server.js > /tmp/local-gateway-server.log 2>&1 &
+          SERVER_PID=$!
+          echo "$SERVER_PID" > /tmp/local-gateway-server.pid
+          READY=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent --show-error --max-time 3 http://127.0.0.1:3000/healthz >/tmp/local-gateway-health.json \
+              && curl --fail --silent --show-error --max-time 5 http://127.0.0.1:3000/ >/tmp/local-gateway-index.html \
+              && grep -q 'id="wb-open"' /tmp/local-gateway-index.html \
+              && grep -q 'studio.js' /tmp/local-gateway-index.html; then
+              READY=true
+              break
+            fi
+            sleep 1
+          done
+          if [ "$READY" != "true" ]; then
+            cat /tmp/local-gateway-server.log
+            echo "Local Gateway/frontend server did not become ready." >&2
+            exit 1
+          fi
+          echo "PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000" >> "$GITHUB_ENV"
+          echo "Local app ready at http://127.0.0.1:3000 (no Cloudflare Pages deployment)."
+
+      - name: Verify local application in Chromium before device E2E
+        run: |
+          node --input-type=module <<'NODE'
+          import { chromium } from "@playwright/test";
+          const url = process.env.PLAYWRIGHT_BASE_URL;
+          if (url !== "http://127.0.0.1:3000") throw new Error("L4 must use the CI-local server URL.");
+          const browser = await chromium.launch({ headless: true });
+          try {
+            const page = await browser.newPage();
+            const response = await page.goto(url, { waitUntil: "domcontentloaded" });
+            if (!response || response.status() !== 200) throw new Error("Local app did not return HTTP 200.");
+            await page.locator("#wb-open").waitFor({ state: "attached", timeout: 10000 });
+            console.log("Local Gateway/frontend is ready in Chromium; remote Pages Preview is not used.");
+          } finally {
+            await browser.close();
+          }
+          NODE
+
+      - name: Playwright UI E2E · Chromium · iPhone 14
+        if: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes'))) && needs.fast-validation.outputs.l4_required == 'true' }}
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/chromium-iphone
+          WORKBENCH_PREVIEW_TEST_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKBENCH_PREVIEW_TEST_BRANCH: ${{ github.head_ref || github.ref_name }}
+          WORKBENCH_GITHUB_TOKEN: ${{ github.token }}
+        run: ./node_modules/.bin/playwright test --project=chromium-iphone --output=test-results/chromium-iphone
+
+      - name: Playwright UI E2E · WebKit · iPhone 14
+        if: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes'))) && needs.fast-validation.outputs.l4_required == 'true' }}
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/webkit-iphone
+          WORKBENCH_PREVIEW_TEST_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKBENCH_PREVIEW_TEST_BRANCH: ${{ github.head_ref || github.ref_name }}
+          WORKBENCH_GITHUB_TOKEN: ${{ github.token }}
+        run: ./node_modules/.bin/playwright test --project=webkit-iphone --output=test-results/webkit-iphone
+
+      - name: Playwright UI E2E · WebKit · iPhone 13 Pro
+        if: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes'))) && needs.fast-validation.outputs.l4_required == 'true' }}
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/webkit-iphone13pro
+          WORKBENCH_PREVIEW_TEST_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKBENCH_PREVIEW_TEST_BRANCH: ${{ github.head_ref || github.ref_name }}
+          WORKBENCH_GITHUB_TOKEN: ${{ github.token }}
+        run: ./node_modules/.bin/playwright test --project=webkit-iphone13pro --output=test-results/webkit-iphone13pro
+
+      - name: Playwright UI E2E · WebKit · iPad 9th generation
+        if: ${{ (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes'))) && needs.fast-validation.outputs.l4_required == 'true' }}
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/webkit-ipad9
+          WORKBENCH_PREVIEW_TEST_REF: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKBENCH_PREVIEW_TEST_BRANCH: ${{ github.head_ref || github.ref_name }}
+          WORKBENCH_GITHUB_TOKEN: ${{ github.token }}
+        run: ./node_modules/.bin/playwright test --project=webkit-ipad9 --output=test-results/webkit-ipad9
+
+      - name: Scan summaries, Playwright outputs and local Gateway logs before artifact publication
+        id: scan-artifacts
+        # Push runs do not create PR preview or Playwright output paths.
+        if: ${{ always() && steps.output-canary.outcome == 'success' && (((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes'))) && needs.fast-validation.outputs.l4_required == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CANDIDATE_PATHS=(test-results playwright-report /tmp/local-gateway-server.log)
+          SCAN_PATHS=()
+          for candidate in "${CANDIDATE_PATHS[@]}"; do
+            if [ -e "$candidate" ]; then
+              SCAN_PATHS+=("$candidate")
+            fi
+          done
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -f "$GITHUB_STEP_SUMMARY" ]; then
+            SCAN_PATHS+=("$GITHUB_STEP_SUMMARY")
+            SUMMARY_DIR="$(dirname "$GITHUB_STEP_SUMMARY")"
+            for summary in "$SUMMARY_DIR"/step_summary_*; do
+              [ -f "$summary" ] && SCAN_PATHS+=("$summary")
+            done
+          fi
+          if [ "${#SCAN_PATHS[@]}" -eq 0 ]; then
+            echo "DIAGNOSTICS_SKIPPED: no output surface was produced after the canary; the preceding failure remains authoritative." >> "$GITHUB_STEP_SUMMARY"
+            echo "safe=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node scripts/secret-canary-scan.mjs --paths "${SCAN_PATHS[@]}"
+          echo "safe=true" >> "$GITHUB_OUTPUT"
+
+      - name: Record bounded L4 diagnostic status
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.output-canary.outcome }}" != "success" ]; then
+            echo "DIAGNOSTICS_SKIPPED: output canary was not generated because a prior L4 step failed; the original failure remains authoritative." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.scan-artifacts.outcome }}" = "failure" ]; then
+            echo "DIAGNOSTICS_FAILURE: bounded output scan failed; captured output was not published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Playwright reports and screenshots
+        if: ${{ always() && steps.scan-artifacts.outputs.safe == 'true' && ((((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.ref != '' && github.ref == format('refs/heads/{0}', inputs.ref) && inputs.authorize_l4 == 'yes')) && !startsWith(github.head_ref, 'e2e/workbench-'))) }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: workbench-playwright-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            test-results/
+            playwright-report/
+            /tmp/local-gateway-server.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Classify L4 failure without masking the original failure
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f /tmp/local-gateway-server.log ] && grep -Eiq 'HTTP[^0-9]*5[0-9][0-9]|(^|[^0-9])429([^0-9]|$)|ECONNRESET|ETIMEDOUT|ENOTFOUND|ECONNREFUSED|EAI_AGAIN' /tmp/local-gateway-server.log; then
+            echo "LOCAL_GATEWAY_UNAVAILABLE: local Gateway returned a transient service/network failure." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "L4_FAILURE_REQUIRES_LOG_TRIAGE: local browser, UI assertion or runner failure; do not classify as PASS or assume a code defect without the failed-step log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Stop local Gateway server
+        if: always()
+        shell: bash
+        run: |
+          if [ -f /tmp/local-gateway-server.pid ]; then
+            kill "$(cat /tmp/local-gateway-server.pid)" 2>/dev/null || true
+          fi
+  runner-log-stream:
+    name: OIDC task-bound L1/L2 Runner log stream
+    needs: fast-validation
+    outputs:
+      test_result: ${{ steps.validation.outputs.test_result }}
+      delivery_result: ${{ steps.validation.outputs.delivery_result }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.task_id != '' && needs.fast-validation.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout the dispatched target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify Node 22
+        shell: bash
+        run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(78);"
+
+      - name: Create masked output-scan canary
+        shell: bash
+        run: |
+          set -euo pipefail
+          SECRET_CANARY="$(openssl rand -hex 32)"
+          echo "::add-mask::$SECRET_CANARY"
+          printf 'SECRET_CANARY=%s\n' "$SECRET_CANARY" >> "$GITHUB_ENV"
+
+      - name: Run task-bound L1/L2 tests and stream real Runner output through OIDC
+        id: validation
+        env:
+          L1_FILES: ${{ needs.fast-validation.outputs.l1_files }}
+          L2_FILES: ${{ needs.fast-validation.outputs.l2_files }}
+          STREAM_LOGS: "true"
+          TASK_ID: ${{ inputs.task_id }}
+          REQUEST_ID: ${{ inputs.request_id }}
+          GATEWAY_RUNNER_LOG_URL: https://openmanus-gateway.tianxinyuan881.workers.dev/api/code/runner/logs
+          RUNNER_LOG_WORKFLOW: test-project.yml
+          RUNNER_LOG_STEP: test-project L1/L2 validation
+          RUNNER_LOG_SOURCE_JOB: runner-log-stream
+          TEST_OUTPUT: /tmp/test-project-runner.log
+          RUNNER_LOG_DONE_FILE: /tmp/test-project-runner.done
+        shell: bash
+        run: bash scripts/run-test-project-validation.sh
+
+      - name: Upload sanitized task-bound Runner output artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-project-runner-log
+          path: .ci-evidence/runner-log/
+          if-no-files-found: warn
+          retention-days: 1

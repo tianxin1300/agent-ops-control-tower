@@ -1,0 +1,213 @@
+name: verify-project
+run-name: verify-project · ${{ github.event.inputs.request_id || 'manual' }}
+
+on:
+  push:
+    branches:
+      - main
+      - 'e2e/auto-debug-diagnostics/**'
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "OpenManus verification request id"
+        required: false
+        type: string
+      ref:
+        description: "Branch or commit to verify"
+        required: false
+        default: main
+        type: string
+      test_files:
+        description: "Optional newline-separated failing test files under tests/"
+        required: false
+        type: string
+      test_names:
+        description: "Optional newline-separated exact failing TAP test names"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  checks: write
+
+concurrency:
+  group: verify-project-${{ github.event.inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+env:
+  VERIFY_REF: ${{ github.event.inputs.ref || github.ref_name }}
+  VERIFY_REQUEST_ID: ${{ github.event.inputs.request_id || 'manual' }}
+  VERIFY_TEST_FILES: ${{ github.event.inputs.test_files || '' }}
+  VERIFY_TEST_NAMES: ${{ github.event.inputs.test_names || '' }}
+
+jobs:
+  verify:
+    name: full dependency-free mainline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify Node 22
+        shell: bash
+        run: node -e "if (process.versions.node.split('.')[0] !== '22') process.exit(78);"
+
+      - name: Validate verification inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, re, sys
+          ref = os.environ["VERIFY_REF"]
+          request_id = os.environ["VERIFY_REQUEST_ID"]
+          test_files = os.environ.get("VERIFY_TEST_FILES", "")
+          test_names = os.environ.get("VERIFY_TEST_NAMES", "")
+          if bool(test_files) != bool(test_names):
+              raise SystemExit("Targeted rerun requires both test_files and test_names")
+          if test_files:
+              files = test_files.splitlines()
+              names = test_names.splitlines()
+              if not 1 <= len(files) <= 10 or not 1 <= len(names) <= 10:
+                  raise SystemExit("Targeted rerun is limited to 1-10 files and 1-10 test names")
+              if len(set(files)) != len(files) or len(set(names)) != len(names):
+                  raise SystemExit("Targeted rerun inputs must be unique")
+              for item in files:
+                  if not re.fullmatch(r"tests/[A-Za-z0-9._/-]+\.test\.cjs", item):
+                      raise SystemExit("Invalid targeted test file path")
+                  if any(part in ("", ".", "..") for part in item.split("/")):
+                      raise SystemExit("Targeted test file does not exist or has an unsafe path")
+              for item in names:
+                  if not item or len(item) > 240 or any(ord(char) < 32 for char in item):
+                      raise SystemExit("Invalid targeted test name")
+          if not 1 <= len(ref) <= 120 or ref != ref.strip():
+              raise SystemExit("Invalid ref length or whitespace")
+          if re.search(r"[\r\n'\"`;]|\$\(|&&", ref):
+              raise SystemExit("Invalid characters in ref")
+          if not re.fullmatch(r"(?:[0-9a-fA-F]{7,64}|[A-Za-z0-9._/-]+)", ref):
+              raise SystemExit("Ref must be a branch name or commit SHA")
+          if any(part in ("", ".", "..") for part in ref.split("/")):
+              raise SystemExit("Invalid ref path segment")
+          if len(request_id) > 160 or "\r" in request_id or "\n" in request_id:
+              raise SystemExit("Invalid request id")
+          PY
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.VERIFY_REF }}
+          fetch-depth: 0
+
+      - name: Validate targeted test files after checkout
+        if: env.VERIFY_TEST_FILES != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          while IFS= read -r item; do
+            [[ -f "$item" ]] || { echo "Targeted test file does not exist: $item" >&2; exit 1; }
+          done <<< "$VERIFY_TEST_FILES"
+
+      - name: Targeted test rerun
+        if: env.VERIFY_TEST_FILES != '' && env.VERIFY_TEST_NAMES != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t test_files <<< "$VERIFY_TEST_FILES"
+          pattern="$(node - <<'NODE'
+          const names = process.env.VERIFY_TEST_NAMES.split(/\r?\n/);
+          const specials = '\\^$.*+?()[]{}|';
+          const escape = value => [...value].map(char => specials.includes(char) ? '\\' + char : char).join('');
+          const pattern = '^(?:' + names.map(escape).join('|') + ')' + String.fromCharCode(36);
+          process.stdout.write(pattern);
+          NODE
+          )"
+          set -o pipefail
+          node --test --test-name-pattern="$pattern" "${test_files[@]}" 2>&1 | tee /tmp/verify-targeted.log
+
+      - name: npm test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee /tmp/verify-test.log
+
+      - name: npm run build
+        shell: bash
+        run: |
+          set -o pipefail
+          npm run build 2>&1 | tee /tmp/verify-build.log
+
+      - name: Record dependency-free verification context
+        run: echo 'No package installation is required; tests use Node built-ins.' > /tmp/verify-install.log
+
+      - name: Publish bounded failure diagnostics
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          VERIFY_REQUEST_ID: ${{ env.VERIFY_REQUEST_ID }}
+          VERIFY_REF: ${{ env.VERIFY_REF }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const sections = [
+              ['Prepared dependencies', '/tmp/verify-install.log'],
+              ['Targeted test rerun', '/tmp/verify-targeted.log'],
+              ['npm test', '/tmp/verify-test.log'],
+              ['npm run build', '/tmp/verify-build.log'],
+            ];
+            const redact = value => String(value || '')
+              .replace(/Authorization\s*:\s*Bearer\s+[^\s"'\x60]+/gi, 'Authorization: Bearer [REDACTED]')
+              .replace(/\bBearer\s+[A-Za-z0-9._~+\/-]{12,}/gi, 'Bearer [REDACTED]')
+              .replace(/\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{20,}\b/gi, '[REDACTED]')
+              .replace(/\b(?:sk-[A-Za-z0-9_-]{20,}|xox[baprs]-[A-Za-z0-9-]{10,})\b/gi, '[REDACTED]')
+              .replace(/((?:api[_-]?key|access[_-]?token|client[_-]?secret|password|passwd|secret|token)\s*[:=]\s*["']?)[^\s"' ,;]+/gi, '$1[REDACTED]');
+            const body = sections.map(([name, file]) => {
+              if (!fs.existsSync(file)) return '';
+              const content = redact(fs.readFileSync(file, 'utf8'));
+              if (!content) return '';
+              const lines = content.split(/\r?\n/);
+              const selected = new Set();
+              lines.forEach((line, index) => {
+                if (!/(^not ok\b|assertionerror|err_assertion|npm ERR!|^\s*(?:error|expected|actual|operator|code):|exit code|syntaxerror)/i.test(line)) return;
+                for (let offset = Math.max(0, index - 3); offset <= Math.min(lines.length - 1, index + 4); offset++) {
+                  if (lines[offset]) selected.add(offset);
+                }
+              });
+              const excerpt = selected.size
+                ? [...selected].sort((a, b) => a - b).slice(-120).map(index => lines[index]).join('\n')
+                : lines.slice(-80).join('\n');
+              return '### ' + name + '\n\n' + excerpt.slice(-9000);
+            }).filter(Boolean).join('\n\n');
+            const summary = [
+              'Request: ' + process.env.VERIFY_REQUEST_ID,
+              'Ref: ' + process.env.VERIFY_REF,
+              'Failed verification diagnostics (redacted and truncated):',
+              body || 'No captured command output was available.'
+            ].join('\n\n').slice(0, 50000);
+            await github.rest.checks.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              name: 'OpenManus verification diagnostics',
+              head_sha: context.sha,
+              external_id: process.env.VERIFY_REQUEST_ID,
+              status: 'completed',
+              conclusion: 'failure',
+              output: {
+                title: 'Project verification failed',
+                summary
+              }
+            });
+            core.info('Published bounded, redacted failure diagnostics as a Check Run.');
+
+      - name: Write verification summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "## OpenManus project verification"
+            echo
+            echo "- Ref: $VERIFY_REF"
+            echo "- Request: $VERIFY_REQUEST_ID"
+            echo "- Result: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

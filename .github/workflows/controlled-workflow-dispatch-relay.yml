@@ -1,0 +1,476 @@
+name: controlled-workflow-dispatch-relay
+run-name: Dispatch relay · ${{ inputs.request_id || github.run_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_workflow:
+        description: Allowlisted test, preview, E2E, or verification workflow filename
+        required: true
+        type: string
+      target_ref:
+        description: Branch or commit ref for the target workflow
+        required: true
+        type: string
+      target_inputs:
+        description: JSON object of target workflow inputs
+        required: false
+        default: "{}"
+        type: string
+      request_id:
+        description: Server-generated idempotency key (optional for legacy callers)
+        required: false
+        default: ""
+        type: string
+  issue_comment:
+    types: [created]
+
+permissions:
+  actions: write
+
+jobs:
+  dispatch:
+    name: Validate and dispatch one authorized phase workflow
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.number == 77 &&
+        github.event.issue.pull_request != null &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        startsWith(github.event.comment.body, '/dispatch ')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Parse and validate dispatch request
+        id: request
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CURRENT_REPOSITORY: ${{ github.repository }}
+          MANUAL_WORKFLOW: ${{ inputs.target_workflow }}
+          MANUAL_REF: ${{ inputs.target_ref }}
+          MANUAL_INPUTS: ${{ inputs.target_inputs }}
+          MANUAL_REQUEST_ID: ${{ inputs.request_id }}
+          TRIGGER_ACTOR: ${{ github.actor }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          COMMENT_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_IS_PULL_REQUEST: ${{ github.event.issue.pull_request != null }}
+          COMMENT_ASSOCIATION: ${{ github.event.comment.author_association }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, re
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", os.environ.get("CURRENT_REPOSITORY", "")):
+              raise SystemExit("Relay requires a valid GitHub repository context")
+          if os.environ["EVENT_NAME"] == "issue_comment" and os.environ.get("CURRENT_REPOSITORY") != "tianxin1300/openmanus-gateway":
+              raise SystemExit("Legacy issue_comment dispatch is disabled outside the original repository")
+          if os.environ["EVENT_NAME"] == "issue_comment":
+              if os.environ.get("COMMENT_NUMBER") != "77" or os.environ.get("COMMENT_IS_PULL_REQUEST") != "true":
+                  raise SystemExit("Dispatch comments are accepted only on the relay PR thread")
+              if os.environ.get("COMMENT_ASSOCIATION") not in {"OWNER", "MEMBER", "COLLABORATOR"}:
+                  raise SystemExit("Comment author is not an authorized repository collaborator")
+              body = os.environ.get("COMMENT_BODY", "")
+              if not body.startswith("/dispatch ") or len(body) > 12000:
+                  raise SystemExit("Expected /dispatch followed by a JSON request")
+              try:
+                  request = json.loads(body[len("/dispatch "):])
+              except json.JSONDecodeError:
+                  raise SystemExit("Dispatch comment must contain valid JSON")
+              if not isinstance(request, dict) or set(request) - {"workflow", "ref", "inputs"}:
+                  raise SystemExit("Dispatch comment has unsupported fields")
+              workflow = request.get("workflow")
+              ref = request.get("ref")
+              inputs = request.get("inputs", {})
+          else:
+              workflow = os.environ.get("MANUAL_WORKFLOW", "")
+              ref = os.environ.get("MANUAL_REF", "")
+              try:
+                  inputs = json.loads(os.environ.get("MANUAL_INPUTS") or "{}")
+              except json.JSONDecodeError:
+                  raise SystemExit("Target inputs must be valid JSON")
+          if not isinstance(workflow, str) or not isinstance(ref, str) or not isinstance(inputs, dict):
+              raise SystemExit("Workflow, ref, and inputs have invalid types")
+          if not re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", ref) or ref.startswith("/") or ref.endswith("/") or "//" in ref or any(p in ("", ".", "..") for p in ref.split("/")):
+              raise SystemExit("Invalid target ref")
+          filename = workflow.rsplit("/", 1)[-1]
+          if workflow != filename or not re.fullmatch(r"[A-Za-z0-9._-]+\.ya?ml", filename):
+              raise SystemExit("Target must be a workflow filename, not a path or URL")
+          lower = filename.lower()
+          workbench_write = lower == "workbench-github-write.yml"
+          if len(inputs) > 25:
+              raise SystemExit("GitHub workflow_dispatch supports at most 25 inputs")
+          for key, value in inputs.items():
+              if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,63}", str(key)):
+                  raise SystemExit("Invalid workflow input name")
+              if not isinstance(value, (str, int, float, bool)):
+                  raise SystemExit("Workflow input values must be scalar")
+              limit = 50000 if workbench_write and key in {"content_b64", "patch_b64"} else (10000 if workbench_write and key == "allowed_paths_json" else (8000 if workbench_write and key == "pr_body" else (200 if workbench_write and key == "pr_title" else 1000)))
+              if len(str(value)) > limit or any(ord(c) < 32 for c in str(value)):
+                  raise SystemExit("Invalid workflow input value")
+          if os.environ["EVENT_NAME"] == "issue_comment":
+              request_id = "comment-" + __import__("hashlib").sha256(os.environ.get("COMMENT_BODY", "").encode()).hexdigest()[:32]
+          else:
+              request_id = os.environ.get("MANUAL_REQUEST_ID", "").strip() or ("relay-" + os.environ.get("GITHUB_RUN_ID", ""))
+          if not re.fullmatch(r"[A-Za-z0-9._:-]{8,160}", request_id):
+              raise SystemExit("Invalid request_id")
+          if lower == "test-project.yml":
+              if inputs.get("request_id") and inputs["request_id"] != request_id:
+                  raise SystemExit("test-project request_id must match the server-generated relay request")
+              inputs["request_id"] = request_id
+          if lower == "workbench-github-write.yml":
+              if os.environ["EVENT_NAME"] != "workflow_dispatch":
+                  raise SystemExit("Workbench writes cannot be dispatched through the public PR comment relay")
+              if os.environ.get("TRIGGER_ACTOR") != "openmanus-gateway-app[bot]":
+                  raise SystemExit("Workbench writes require the OpenManus GitHub App Installation identity")
+              if not re.fullmatch(r"mcp-[0-9a-f]{48}", request_id):
+                  raise SystemExit("Workbench writes require a Gateway-generated MCP request_id")
+              if inputs.get("request_id") and inputs["request_id"] != request_id:
+                  raise SystemExit("Workbench write request_id must match the server-generated relay request")
+              inputs["request_id"] = request_id
+              if not re.fullmatch(r"task-[A-Za-z0-9][A-Za-z0-9._:-]{7,100}", str(inputs.get("task_id", ""))):
+                  raise SystemExit("Workbench writes require the Gateway-bound task_id")
+              operation = str(inputs.get("operation", ""))
+              common = {"request_id", "task_id", "operation", "repo", "branch", "base_ref", "expected_head_sha", "allowed_paths_json", "message"}
+              operation_fields = {
+                  "create_branch": set(),
+                  "update_file": {"path", "content_b64", "expected_blob_sha"},
+                  "patch_file": {"path", "patch_b64", "expected_blob_sha"},
+                  "delete_file": {"path", "expected_blob_sha"},
+                  "delete_branch": set(),
+                  "create_pr": {"expected_base_sha", "pr_title", "pr_body"},
+                  "merge_pr": {"expected_base_sha", "pr_number", "approver", "confirm_main_write"},
+              }
+              if operation not in operation_fields:
+                  raise SystemExit("Unsupported Workbench write operation")
+              if set(inputs) - (common | operation_fields[operation]):
+                  raise SystemExit("Workbench operation contains unsupported input fields")
+              if not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_head_sha", ""))):
+                  raise SystemExit("Workbench operation requires expected_head_sha")
+              try:
+                  allowed_paths = json.loads(str(inputs.get("allowed_paths_json", "")))
+              except Exception:
+                  raise SystemExit("Workbench operation requires allowed_paths_json")
+              if not isinstance(allowed_paths, list) or not allowed_paths or len(allowed_paths) > 500 or any(not isinstance(path, str) or not path for path in allowed_paths):
+                  raise SystemExit("Workbench allowed_paths_json must be a non-empty bounded path array")
+              if operation in {"create_pr", "merge_pr"}:
+                  if inputs.get("base_ref") != "main" or not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_base_sha", ""))):
+                      raise SystemExit("PR operations require main and expected_base_sha")
+              if operation == "create_pr":
+                  if not str(inputs.get("pr_title", "")).strip() or len(str(inputs.get("pr_title", ""))) > 200 or len(str(inputs.get("pr_body", ""))) > 8000:
+                      raise SystemExit("create_pr requires bounded PR title/body")
+              if operation == "merge_pr":
+                  if inputs.get("approver") != "tianxin1300" or inputs.get("confirm_main_write") != "yes" or not re.fullmatch(r"[1-9][0-9]{0,8}", str(inputs.get("pr_number", ""))):
+                      raise SystemExit("merge_pr requires explicit repository-owner approval and PR number")
+          # Pages retains its separate owner-authorized workflow. Worker production
+          # deployment is exclusively owned by Cloudflare Workers Builds Git integration.
+          production_deploys = {"deploy-project.yml"}
+          blocked = {"apply-v105.yml"}
+          if lower in production_deploys:
+              if ref != "main" or set(inputs) != {"ref", "request_id", "authorize_deploy"} or inputs.get("ref") != "main":
+                  raise SystemExit("Production deployment dispatch is restricted to main with exact ref/request_id/authorize_deploy inputs")
+              if inputs.get("authorize_deploy") != "yes":
+                  raise SystemExit("Production deployment requires explicit authorize_deploy=yes")
+              if not re.fullmatch(r"agentos-main-[a-z0-9-]{8,120}", str(inputs["request_id"])):
+                  raise SystemExit("Production deployment request_id must use the authorized AgentOS main deployment prefix")
+          elif lower in blocked or re.search(r"(?:^|[-_])(prod|production|release|publish|live)(?:[-_.]|$)", lower):
+              raise SystemExit("Production/release/live workflows are never dispatchable through this relay")
+          explicit_preview = lower in {"deploy-worker-preview.yml", "deploy-branch-preview.yml"}
+          # Branch cleanup is a dedicated destructive workflow, not a generic test/ops target.
+          # Admit only this exact workflow name, then enforce its narrow input contract below.
+          explicit_cleanup = lower == "cleanup-merged-branches.yml"
+          # Installation preparation is a one-run, main-only exception requiring explicit authorization.
+          explicit_installation = lower == "installation-environment-prepare.yml"
+          explicit_workbench_write = lower == "workbench-github-write.yml"
+          category_patterns = (
+              r"^test[-_].*\.ya?ml$",
+              r".*[-_]tests?\.ya?ml$",
+              r".*e2e.*\.ya?ml$",
+              r"^verify[-_].*\.ya?ml$",
+              r".*[-_]verify\.ya?ml$",
+              r"^validate[-_].*\.ya?ml$",
+              r".*[-_]validation\.ya?ml$",
+              r"^preview[-_].*\.ya?ml$",
+              r".*[-_]preview\.ya?ml$",
+          )
+          if not explicit_preview and not explicit_cleanup and not explicit_installation and not explicit_workbench_write and lower not in production_deploys and not any(re.fullmatch(p, lower) for p in category_patterns):
+              raise SystemExit("Workflow filename is outside the test/preview/E2E/verification allowlist")
+          if lower == "deploy-worker-preview.yml":
+              required = {"action", "repository", "ref", "request_id", "preview_name"}
+              allowed = required | {"deployment_id", "kv_namespace_id"}
+              if not required.issubset(inputs) or set(inputs) - allowed:
+                  raise SystemExit("Worker Preview inputs do not match the approved schema")
+              if inputs["action"] not in {"create", "delete"} or inputs["repository"] != "tianxin1300/openmanus-gateway":
+                  raise SystemExit("Worker Preview target identity mismatch")
+              if not isinstance(inputs["ref"], str) or not inputs["ref"].startswith("code/") or not re.fullmatch(r"[A-Za-z0-9._/-]{1,120}", inputs["ref"]) or any(p in ("", ".", "..") for p in inputs["ref"].split("/")):
+                  raise SystemExit("Invalid Worker Preview project ref")
+              # The workflow_dispatch ref selects where the workflow definition lives
+              # (main); inputs.ref independently selects the project branch to preview.
+
+              if not re.fullmatch(r"[A-Za-z0-9._:-]{8,160}", str(inputs["request_id"])) or not re.fullmatch(r"wb-[a-z0-9][a-z0-9-]{1,48}", str(inputs["preview_name"])):
+                  raise SystemExit("Invalid Worker Preview request identity")
+              if inputs["action"] == "delete":
+                  if not re.fullmatch(r"[0-9]+", str(inputs.get("deployment_id", ""))) or not re.fullmatch(r"[0-9a-f]{32}", str(inputs.get("kv_namespace_id", ""))):
+                      raise SystemExit("Worker Preview delete requires deployment_id and kv_namespace_id")
+          if lower == "deploy-branch-preview.yml":
+              if set(inputs) - {"ref", "request_id", "preview_branch"} or not re.fullmatch(r"preview/[A-Za-z0-9._/-]{1,160}", str(inputs.get("ref", ""))):
+                  raise SystemExit("Branch Preview requires ref/request_id/optional preview_branch and matching checkout ref")
+              if "request_id" in inputs and len(str(inputs["request_id"])) > 160:
+                  raise SystemExit("Invalid Branch Preview request ID")
+              if "preview_branch" in inputs and not re.fullmatch(r"preview-[a-z0-9-]{1,32}", str(inputs["preview_branch"])):
+                  raise SystemExit("Branch Preview alias must be a non-production preview-* name")
+          if lower == "cleanup-merged-branches.yml":
+              required = {"mode", "min_age_days"}
+              allowed = required | {"confirm"}
+              if ref != "main" or not required.issubset(inputs) or set(inputs) - allowed:
+                  raise SystemExit("Branch cleanup requires main ref and only mode/min_age_days/confirm inputs")
+              mode = str(inputs["mode"])
+              age_text = str(inputs["min_age_days"])
+              confirmation = str(inputs.get("confirm", ""))
+              if mode not in {"preview", "delete"}:
+                  raise SystemExit("Branch cleanup mode must be preview or delete")
+              if not re.fullmatch(r"[0-9]{1,4}", age_text) or not 0 <= int(age_text) <= 3650:
+                  raise SystemExit("Branch cleanup min_age_days must be an integer from 0 to 3650")
+              if mode == "delete" and confirmation != "DELETE":
+                  raise SystemExit("Branch deletion requires the exact confirmation DELETE")
+              if mode == "preview" and confirmation:
+                  raise SystemExit("Preview mode must not include a deletion confirmation")
+
+          if lower == "workbench-github-write.yml":
+              required = {"request_id", "task_id", "operation", "repo", "branch", "base_ref", "expected_head_sha", "allowed_paths_json"}
+              allowed = required | {"path", "content_b64", "patch_b64", "message", "expected_blob_sha", "expected_branch_sha", "commit_sha", "confirm_main_write"}
+              if ref != "main" or not required.issubset(inputs) or set(inputs) - allowed:
+                  raise SystemExit("Workbench write requires main relay ref and the exact approved input schema")
+              if inputs.get("repo") != "tianxin1300/openmanus-gateway" or inputs.get("request_id") != request_id:
+                  raise SystemExit("Workbench write repository or request_id mismatch")
+              if inputs.get("operation") not in {"create_branch", "update_file", "patch_file", "delete_file", "delete_branch", "merge_branch", "rollback"}:
+                  raise SystemExit("Workbench write operation is not allowlisted")
+              branch = str(inputs.get("branch", ""))
+              if not re.fullmatch(r"code/[A-Za-z0-9._/-]{1,110}", branch) or any(p in ("", ".", "..") for p in branch.split("/")):
+                  raise SystemExit("Workbench writes are restricted to code/* branches")
+              if not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_head_sha", ""))):
+                  raise SystemExit("Workbench write requires expected_head_sha")
+              try:
+                  allowed_paths = json.loads(str(inputs.get("allowed_paths_json", "")))
+              except Exception:
+                  raise SystemExit("Workbench allowed_paths_json is invalid")
+              if not isinstance(allowed_paths, list) or len(allowed_paths) > 500 or any(not isinstance(p, str) for p in allowed_paths):
+                  raise SystemExit("Workbench allowed_paths_json must be a bounded string array")
+              if inputs["operation"] in {"update_file", "patch_file", "delete_file"}:
+                  path = str(inputs.get("path", ""))
+                  if not path or path.startswith("/") or len(path) > 500 or any(p in ("", ".", "..") for p in path.split("/")) or path not in allowed_paths:
+                      raise SystemExit("Workbench file path is outside allowed_paths")
+              if inputs["operation"] == "update_file" and len(str(inputs.get("content_b64", ""))) > 50000:
+                  raise SystemExit("Workbench file content exceeds the Relay limit")
+              if inputs["operation"] == "patch_file":
+                  patch_b64 = str(inputs.get("patch_b64", ""))
+                  if not patch_b64 or len(patch_b64) > 50000 or not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_blob_sha", ""))):
+                      raise SystemExit("patch_file requires bounded patch_b64 and expected_blob_sha")
+                  try:
+                      patch_text = base64.b64decode(patch_b64, validate=True).decode("utf-8")
+                  except Exception:
+                      raise SystemExit("patch_b64 must encode a UTF-8 unified diff")
+                  diff_paths = re.findall(r"^diff --git a/(.+) b/(.+)$", patch_text, re.M)
+                  if diff_paths != [(path, path)] or f"--- a/{path}" not in patch_text or f"+++ b/{path}" not in patch_text:
+                      raise SystemExit("patch_file diff must target exactly one allowed path")
+              if inputs["operation"] == "delete_branch" and not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_head_sha", ""))):
+                  raise SystemExit("delete_branch requires expected_head_sha")
+              if inputs["operation"] == "merge_branch" and not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_branch_sha", ""))):
+                  raise SystemExit("merge_branch requires expected_branch_sha")
+              if inputs["operation"] == "delete_file" and not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("expected_blob_sha", ""))):
+                  raise SystemExit("Workbench delete requires expected_blob_sha")
+              if inputs["operation"] in {"merge_branch", "rollback"}:
+                  if inputs.get("base_ref") != "main" or inputs.get("confirm_main_write") != "yes":
+                      raise SystemExit("Workbench merge/rollback requires explicit main confirmation")
+              if inputs["operation"] == "rollback" and not re.fullmatch(r"[0-9a-f]{40}", str(inputs.get("commit_sha", ""))):
+                  raise SystemExit("Workbench rollback requires commit_sha")
+          if lower == "installation-environment-prepare.yml":
+              required = {"request_id", "ref", "authorize_installation"}
+              if ref != "main" or set(inputs) != required or inputs.get("ref") != "main":
+                  raise SystemExit("Installation preparation requires main ref and the exact request_id/ref/authorize_installation input schema")
+              if inputs.get("authorize_installation") != "yes":
+                  raise SystemExit("Installation preparation requires explicit one-run authorization")
+              if not re.fullmatch(r"agentos-install-main-[a-z0-9-]{8,80}", str(inputs["request_id"])):
+                  raise SystemExit("Installation preparation request_id must use the authorized AgentOS main installation prefix")
+
+          if lower == "verify-project.yml":
+              if set(inputs) - {"ref", "request_id"} or inputs.get("ref") != ref:
+                  raise SystemExit("verify-project requires only ref/request_id and matching ref")
+          if lower == "workbench-e2e-manual-trigger.yml":
+              if set(inputs) != {"target_ref"} or inputs.get("target_ref") != ref:
+                  raise SystemExit("workbench-e2e requires only target_ref matching the requested ref")
+          if lower == "test-project.yml":
+              if not {"ref", "authorize_l4"}.issubset(inputs) or set(inputs) - {"ref", "authorize_l4", "request_id", "task_id"}:
+                  raise SystemExit("test-project requires ref/authorize_l4 and optional request_id/task_id inputs through the relay")
+              workbench_ref_parts = ref.split("/")
+              task_bound_workbench_ref = bool(inputs.get("task_id")) and bool(re.fullmatch(r"code/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*", ref)) and all(part not in {".", ".."} for part in workbench_ref_parts[1:])
+              if inputs.get("ref") != ref or not (ref.startswith("fix/p0-") or ref.startswith("ci/") or task_bound_workbench_ref):
+                  raise SystemExit("test-project dispatch is restricted to matching ci/*, fix/p0-* or task-bound code/* refs")
+              if inputs.get("authorize_l4") not in {"no", "yes"}:
+                  raise SystemExit("test-project authorize_l4 must be the explicit no/yes choice")
+              if "request_id" in inputs and not re.fullmatch(r"[A-Za-z0-9._:-]{8,160}", str(inputs["request_id"])):
+                  raise SystemExit("test-project request_id is invalid")
+              if "task_id" in inputs and not re.fullmatch(r"task-[A-Za-z0-9][A-Za-z0-9._:-]{7,100}", str(inputs["task_id"])):
+                  raise SystemExit("test-project task_id is invalid")
+              if request_id.startswith("mcp-") and "task_id" not in inputs:
+                  raise SystemExit("Gateway MCP test-project dispatch requires the authenticated task_id")
+          encoded = base64.b64encode(json.dumps({"workflow": filename, "ref": ref, "inputs": inputs, "request_id": request_id}, separators=(",", ":")).encode()).decode()
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write("request_b64=" + encoded + "\n")
+          print("Dispatch request passed repository, workflow-category, ref, and input validation.")
+          PY
+
+      - name: Dispatch through GitHub API using repository secret
+        env:
+          RELAY_ACTIONS_TOKEN: ${{ github.token }}
+          CURRENT_REPOSITORY: ${{ github.repository }}
+          REQUEST_B64: ${{ steps.request.outputs.request_b64 }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "${RELAY_ACTIONS_TOKEN:-}" || {
+            echo "GitHub Actions job token is unavailable." >&2
+            exit 1
+          }
+          python3 - <<'PY'
+          import base64, json, os, re, urllib.error, urllib.request
+          from urllib.parse import quote
+          repo = os.environ.get("CURRENT_REPOSITORY", "")
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+              raise SystemExit("Relay requires a valid GitHub repository context")
+          token = os.environ["RELAY_ACTIONS_TOKEN"]
+          request = json.loads(base64.b64decode(os.environ["REQUEST_B64"]))
+          request_id = request.get("request_id", "")
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + token,
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+              "User-Agent": "openmanus-controlled-dispatch-relay",
+          }
+          if request_id:
+              runs_url = f"https://api.github.com/repos/{repo}/actions/workflows/controlled-workflow-dispatch-relay.yml/runs?branch=main&per_page=100"
+              try:
+                  runs_req = urllib.request.Request(runs_url, headers=headers)
+                  with urllib.request.urlopen(runs_req, timeout=20) as response:
+                      previous_runs = json.loads(response.read()).get("workflow_runs", [])
+                  duplicate = next((run for run in previous_runs
+                                    if str(run.get("id")) != os.environ.get("GITHUB_RUN_ID")
+                                    and request_id in str(run.get("display_title", ""))), None)
+                  if duplicate:
+                      print(f"SKIP_DUPLICATE_REQUEST_ID: request_id already has Relay run {duplicate.get('id')}")
+                      raise SystemExit(0)
+              except SystemExit:
+                  raise
+              except Exception:
+                  raise SystemExit("Could not verify request_id idempotency; refusing duplicate dispatch")
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + token,
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+              "User-Agent": "openmanus-controlled-dispatch-relay",
+          }
+          # Resolve the workflow against the repository's actual Actions inventory.
+          url = f"https://api.github.com/repos/{repo}/actions/workflows?per_page=100"
+          workflows = []
+          while url:
+              req = urllib.request.Request(url, headers=headers)
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      page = json.loads(response.read())
+                      workflows.extend(page.get("workflows", []))
+                      links = response.headers.get("Link", "")
+                      url = None
+                      for part in links.split(","):
+                          if 'rel="next"' in part:
+                              url = part[part.find("<")+1:part.find(">")]
+                              break
+              except Exception:
+                  raise SystemExit("Could not verify the target workflow in GitHub Actions inventory")
+          expected_path = ".github/workflows/" + request["workflow"]
+          match = next((w for w in workflows if w.get("path") == expected_path and w.get("state") == "active"), None)
+          if not match:
+              raise SystemExit("Target workflow is missing, inactive, or not in the approved workflow directory")
+
+          # Do not restart an identical test-project run while the same source
+          # commit is already queued or running. Completed runs remain retryable.
+          if request["workflow"] == "test-project.yml":
+              ref_url = f"https://api.github.com/repos/{repo}/commits/{quote(request['ref'], safe='')}"
+              runs_url = f"https://api.github.com/repos/{repo}/actions/workflows/{match['id']}/runs?per_page=100"
+              try:
+                  ref_req = urllib.request.Request(ref_url, headers=headers)
+                  with urllib.request.urlopen(ref_req, timeout=20) as response:
+                      target_sha = json.loads(response.read()).get("sha")
+                  if not target_sha:
+                      raise ValueError("GitHub did not resolve the target ref to a commit SHA")
+                  runs_req = urllib.request.Request(runs_url, headers=headers)
+                  with urllib.request.urlopen(runs_req, timeout=20) as response:
+                      recent_runs = json.loads(response.read()).get("workflow_runs", [])
+              except Exception:
+                  raise SystemExit("Could not verify active test-project runs; refusing a possibly duplicate dispatch")
+              active = next((run for run in recent_runs
+                             if run.get("head_sha") == target_sha
+                             and run.get("status") in {"queued", "in_progress"}), None)
+              if active:
+                  print(f"SKIP_DUPLICATE_ACTIVE_DISPATCH: test-project already has run {active.get('id')} for {target_sha}")
+                  raise SystemExit(0)
+
+          endpoint = f"https://api.github.com/repos/{repo}/actions/workflows/{request['workflow']}/dispatches"
+          body = json.dumps({"ref": request["ref"], "inputs": request["inputs"]}).encode()
+          req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
+          try:
+              with urllib.request.urlopen(req, timeout=20) as response:
+                  if response.status not in {200, 204}:
+                      raise SystemExit(f"GitHub dispatch returned unexpected HTTP {response.status}")
+                  raw_result = response.read()
+                  if raw_result:
+                      try:
+                          dispatch_result = json.loads(raw_result)
+                          run_id = dispatch_result.get("workflow_run_id")
+                          if run_id:
+                              print(f"GitHub accepted target workflow dispatch (HTTP {response.status}); target Run ID: {run_id}")
+                          else:
+                              print(f"GitHub accepted target workflow dispatch (HTTP {response.status}).")
+                      except json.JSONDecodeError:
+                          print(f"GitHub accepted target workflow dispatch (HTTP {response.status}); response body was not JSON.")
+                  else:
+                      print(f"GitHub accepted target workflow dispatch (HTTP {response.status}).")
+          except urllib.error.HTTPError as error:
+              # GitHub's validation response contains the actionable reason (for example,
+              # an invalid ref or workflow input). It does not contain the bearer token.
+              detail = error.read().decode("utf-8", errors="replace")
+              try:
+                  parsed = json.loads(detail)
+                  message = str(parsed.get("message", ""))
+                  errors = parsed.get("errors", [])
+                  print("GitHub API error: " + message[:500], file=__import__("sys").stderr)
+                  if errors:
+                      print("GitHub validation details: " + json.dumps(errors, ensure_ascii=True)[:1500], file=__import__("sys").stderr)
+              except Exception:
+                  print("GitHub API returned an unreadable error body.", file=__import__("sys").stderr)
+              raise SystemExit(f"GitHub workflow dispatch failed (HTTP {error.code})")
+          except Exception:
+              raise SystemExit("GitHub workflow dispatch request failed")
+          print("GitHub accepted the workflow dispatch request (HTTP 200 or 204).")
+          PY
+
+      - name: Summary
+        if: always()
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          JOB_RESULT: ${{ job.status }}
+        shell: bash
+        run: |
+          {
+            echo "## Controlled workflow dispatch relay"
+            echo
+            echo "- Repository: ${{ github.repository }}"
+            echo "- Trigger: $EVENT_NAME"
+            echo "- Result: $JOB_RESULT"
+            echo "- Token: short-lived repository-scoped GitHub Actions job token; never printed"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,199 @@
+name: apply-v105
+run-name: apply-v105 PR proposal · ${{ github.run_id }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: apply-v105-pr-proposal
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Checkout main as the proposal base
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Create isolated proposal branch
+        id: branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="automation/apply-v105-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          git switch -c "$branch"
+          echo "name=$branch" >> "$GITHUB_OUTPUT"
+          echo "Proposal branch: $branch" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Generate diagnostics without installing dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 apply_v106.py
+          test -s diag/report.txt
+          grep -qF 'code_mode' worker.js
+          grep -qF '/api/code/pending' worker.js
+          grep -qF '/api/code/confirm' worker.js
+          cp worker.js /tmp/worker-check.mjs
+          node --check /tmp/worker-check.mjs
+          echo "worker.js syntax check passed"
+          echo "No npm/pip/package/browser/system dependency installation was attempted."
+
+      - name: Ensure studio.js is loaded exactly once
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f frontend/studio.js || { echo "frontend/studio.js is missing"; exit 1; }
+          python3 - <<'PY'
+          p = "frontend/index.html"
+          with open(p, encoding="utf-8", newline="") as f:
+              s = f.read()
+          tag = '<script src="studio.js"></script>'
+          if tag not in s:
+              matches = []
+              for nl in ("\n", "\r\n"):
+                  anchor = "</script>" + nl + "</body></html>"
+                  if s.count(anchor) == 1:
+                      matches.append((nl, anchor))
+              if len(matches) != 1:
+                  raise SystemExit("Expected exactly one unique closing script/body anchor")
+              nl, anchor = matches[0]
+              s = s.replace(anchor, "</script>" + nl + tag + nl + "</body></html>")
+              with open(p, "w", encoding="utf-8", newline="") as f:
+                  f.write(s)
+          if s.count(tag) != 1:
+              raise SystemExit("studio.js script tag must occur exactly once")
+          PY
+
+      - name: Commit and push proposal branch only
+        id: publish
+        env:
+          PROPOSAL_BRANCH: ${{ steps.branch.outputs.name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add worker.js frontend/index.html diag/report.txt
+          if git diff --cached --quiet; then
+            echo "No proposal changes were generated; refusing to create an empty PR."
+            exit 1
+          fi
+          git commit -m "apply v106 diagnostics and studio entrypoint via PR"
+          git push --set-upstream origin "$PROPOSAL_BRANCH"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "Proposal commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open review PR (never merge automatically)
+        id: pr
+        uses: actions/github-script@v7
+        env:
+          PROPOSAL_BRANCH: ${{ steps.branch.outputs.name }}
+          PROPOSAL_SHA: ${{ steps.publish.outputs.commit }}
+        with:
+          script: |
+            const branch = process.env.PROPOSAL_BRANCH;
+            const sha = process.env.PROPOSAL_SHA;
+            if (!branch || !sha) throw new Error('Proposal branch or SHA is missing.');
+            const { owner, repo } = context.repo;
+            const existing = await github.rest.pulls.list({
+              owner, repo, state: 'open', head: `${owner}:${branch}`, base: 'main'
+            });
+            if (existing.data.length) {
+              const pr = existing.data[0];
+              core.info(`Existing review PR #${pr.number} remains open; no duplicate PR created.`);
+              core.setOutput('pull_request_number', String(pr.number));
+              return;
+            }
+            const result = await github.rest.pulls.create({
+              owner, repo, head: branch, base: 'main',
+              title: 'apply-v105: submit diagnostics and studio entrypoint through PR',
+              body: [
+                '## Scope',
+                '- Run the existing v106 diagnostic entrypoint without dependency installation.',
+                '- Keep the generated diagnostic report on this isolated branch.',
+                '- Ensure the studio.js entrypoint is present exactly once.',
+                '',
+                '## Safety',
+                '- This workflow never pushes to main.',
+                '- The diagnostic script no longer commits or pushes.',
+                '- No automatic merge or production deployment is performed.',
+                '- Review and normal repository checks are required before merge.',
+                '',
+                `Proposal SHA: ${sha}`
+              ].join('\n')
+            });
+            if (result.data.merged || result.data.state !== 'open') {
+              throw new Error('New proposal PR did not remain open and unmerged.');
+            }
+            core.setOutput('pull_request_number', String(result.data.number));
+            core.info(`Created review PR #${result.data.number} for ${sha}.`);
+
+      - name: Dispatch standard PR validation through controlled relay
+        env:
+          DISPATCH_TOKEN: ${{ secrets.DISPATCH_TOKEN }}
+          PROPOSAL_BRANCH: ${{ steps.branch.outputs.name }}
+          PULL_REQUEST_NUMBER: ${{ steps.pr.outputs.pull_request_number }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const token = process.env.DISPATCH_TOKEN;
+            const branch = process.env.PROPOSAL_BRANCH;
+            const number = process.env.PULL_REQUEST_NUMBER;
+            if (!token) throw new Error('DISPATCH_TOKEN is not configured; refusing to leave the proposal unvalidated.');
+            if (!branch || !number) throw new Error('Proposal branch or PR number is missing.');
+            const { owner, repo } = context.repo;
+            const response = await fetch(`https://api.github.com/repos/${owner}/${repo}/actions/workflows/controlled-workflow-dispatch-relay.yml/dispatches`, {
+              method: 'POST',
+              headers: {
+                'Accept': 'application/vnd.github+json',
+                'Authorization': `Bearer ${token}`,
+                'X-GitHub-Api-Version': '2022-11-28',
+                'Content-Type': 'application/json'
+              },
+              body: JSON.stringify({
+                ref: 'main',
+                inputs: {
+                  target_workflow: 'test-project.yml',
+                  target_ref: branch,
+                  target_inputs: '{}'
+                }
+              })
+            });
+            if (response.status !== 204) {
+              const detail = (await response.text()).slice(0, 1000);
+              throw new Error(`Controlled Relay dispatch failed with HTTP ${response.status}: ${detail}`);
+            }
+            core.info(`Dispatched test-project for PR #${number} on ${branch} through the controlled Relay.`);
+
+      - name: Summary
+        if: always()
+        env:
+          JOB_RESULT: ${{ job.status }}
+          PROPOSAL_BRANCH: ${{ steps.branch.outputs.name }}
+          PROPOSAL_SHA: ${{ steps.publish.outputs.commit }}
+        run: |
+          {
+            echo "Result: $JOB_RESULT"
+            echo "Proposal branch: ${PROPOSAL_BRANCH:-not-created}"
+            echo "Proposal SHA: ${PROPOSAL_SHA:-not-created}"
+            echo "Main was not modified by this workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  reject-non-main-dispatch:
+    if: ${{ github.ref != 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Refuse non-main workflow definition
+        run: |
+          echo "Dispatch this workflow from main so the reviewed workflow definition is used."
+          exit 1
