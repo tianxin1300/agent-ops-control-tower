@@ -3,40 +3,38 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="color-scheme" content="light dark">
-  <title>聚合体 · Slice 1 本地执行与审批工作台</title>
-  <meta name="description" content="Node.js 本地优先第一切片：聊天发指令 → 真实 AI 改文件 → 隔离执行器验证 → 日志实时流 → 停在待审批。">
-  <link rel="stylesheet" href="/slice/styles.css?v=20261219-4">
+  <title>聚合体 · Slice 1 执行与审批工作台</title>
+  <meta name="description" content="Cloudflare Worker + GitHub Actions 第一切片：指令规划、AI 改码、远程测试验证、实时日志与人工审批链。">
+  <link rel="stylesheet" href="/slice/styles.css?v=20261219-5">
 </head>
 <body>
-  <div class="sl-app">
+  <div class="sl-app" data-mob-view="center">
     <header class="sl-header">
       <div class="sl-brand">
-        <span class="sl-logo">集</span>
-        <div>
-          <h1>聚合体 · Slice 1 执行与审批链</h1>
-          <p class="sl-subtitle">Node.js 本地优先 · 聊天指令 → 真实 AI 改码 → 隔离执行器验证 → 实时日志 → 停在待审批</p>
+        <span class="sl-logo" aria-hidden="true">集</span>
+        <div class="sl-brand-copy">
+          <h1>Slice 1 控制台</h1>
+          <div class="sl-meta-line" aria-label="运行环境状态">
+            <span id="sl-ai-badge" class="sl-meta-item">AI 检测中</span>
+            <span class="sl-meta-sep" aria-hidden="true">·</span>
+            <span id="sl-gh-badge" class="sl-meta-item">GitHub 检测中</span>
+            <span class="sl-meta-sep" aria-hidden="true">·</span>
+            <span id="sl-exec-badge" class="sl-meta-item">执行器检测中</span>
+          </div>
         </div>
       </div>
       <div class="sl-header-actions">
-        <span id="sl-ai-badge" class="sl-meta-tag">AI 检测中...</span>
-        <span id="sl-gh-badge" class="sl-meta-tag">GitHub 检测中...</span>
-        <span id="sl-exec-badge" class="sl-meta-tag">执行器: local-node-process</span>
         <button id="sl-reset-btn" type="button" class="sl-btn sl-btn-ghost">重置沙箱</button>
-        <a href="/" class="sl-btn sl-btn-ghost">返回原工作台</a>
+        <a href="/" class="sl-btn sl-btn-ghost">返回首页</a>
       </div>
     </header>
 
-    <nav class="sl-mobile-nav" aria-label="手机端快捷跳转">
-      <button type="button" class="sl-mob-btn active" data-jump="sl-log-block">实时日志</button>
-      <button type="button" class="sl-mob-btn" data-jump="sl-git-block">Git/Diff</button>
-      <button type="button" class="sl-mob-btn" data-jump="sl-approval-anchor">待审批</button>
-      <button type="button" class="sl-mob-btn" data-jump="sl-left-pane">指令/记录</button>
-    </nav>
-
     <main class="sl-grid">
-      <!-- Left: Chat Instruction & Run History -->
-      <section class="sl-pane sl-left" id="sl-left-pane">
+      <!-- Left: Instruction & Run History -->
+      <section class="sl-pane sl-left" id="sl-left-pane" aria-label="指令与运行记录">
         <div class="sl-section-head">
           <h2>指令入口</h2>
         </div>
@@ -65,8 +63,8 @@
         </div>
       </section>
 
-      <!-- Center: Stepper, Live Executor Terminal, Diff & Approval Gate -->
-      <section class="sl-pane sl-center">
+      <!-- Center: Stepper, Error / Approval Gate, Live Terminal, Git & Diff -->
+      <section class="sl-pane sl-center" id="sl-center-pane" aria-label="执行状态与日志">
         <div class="sl-stepper" id="sl-stepper" aria-label="执行阶段">
           <div class="sl-step" data-step="RECEIVED">1. 接收</div>
           <div class="sl-step" data-step="CONTEXT_BOUND">2. 上下文</div>
@@ -77,10 +75,10 @@
           <div class="sl-step" data-step="FINAL">7. 终态</div>
         </div>
 
-        <div id="sl-error-banner" class="sl-banner sl-banner-error" hidden></div>
+        <div id="sl-error-banner" class="sl-banner sl-banner-error" role="alert" hidden></div>
         <div id="sl-approval-anchor"></div>
 
-        <!-- Approval Gate -->
+        <!-- Approval Gate (hidden automatically when FAILED / TIMED_OUT / CANCELLED) -->
         <div id="sl-approval-bar" class="sl-approval" hidden>
           <div class="sl-approval-info">
             <strong id="sl-approval-title">已暂停在待审批状态</strong>
@@ -98,18 +96,18 @@
 
         <div class="sl-panel-block" id="sl-log-block">
           <div class="sl-section-head">
-            <h2>实时日志（SSE）</h2>
+            <h2>实时日志</h2>
             <span id="sl-exec-meta" class="sl-count">等待运行</span>
           </div>
-          <pre id="sl-log-output" class="sl-terminal">提交指令后，AI 规划、文件变更和 LocalNodeExecutor 的 stdout/stderr 将在此实时输出。</pre>
+          <pre id="sl-log-output" class="sl-terminal">提交指令后，AI 规划、文件变更和远程执行器的 stdout/stderr 将在此实时输出。</pre>
         </div>
 
         <div class="sl-panel-block" id="sl-git-block">
-          <div class="sl-section-head">
+          <div class="sl-section-head sl-head-wrap">
             <h2>Git 提交与 diff</h2>
-            <div class="sl-form-row">
+            <div class="sl-form-row sl-head-actions">
               <span id="sl-git-meta" class="sl-count">等待提交</span>
-              <button id="sl-push-pr-btn" type="button" class="sl-btn sl-btn-ghost" disabled>推送 code 分支并开 PR（不合并）</button>
+              <button id="sl-push-pr-btn" type="button" class="sl-btn sl-btn-ghost" disabled>开 PR（不合并）</button>
             </div>
           </div>
           <div id="sl-git-summary" class="sl-git-summary">
@@ -127,9 +125,9 @@
           <pre id="sl-git-diff" class="sl-git-diff">暂无 git diff 输出</pre>
         </div>
 
-        <div class="sl-panel-block">
+        <div class="sl-panel-block" id="sl-diff-block">
           <div class="sl-section-head">
-            <h2>AI 修改 Diff（隔离暂存区）</h2>
+            <h2>AI 修改 Diff</h2>
             <span id="sl-diff-meta" class="sl-count">0 个文件</span>
           </div>
           <div id="sl-diff-container" class="sl-diffs">
@@ -139,7 +137,7 @@
       </section>
 
       <!-- Right: Workspace Files / Audit Ledger / Deferred Interfaces -->
-      <section class="sl-pane sl-right">
+      <section class="sl-pane sl-right" id="sl-right-pane" aria-label="沙箱与审计">
         <div class="sl-tabs" role="tablist">
           <button type="button" class="sl-tab active" data-tab="workspace" role="tab" aria-selected="true">沙箱文件</button>
           <button type="button" class="sl-tab" data-tab="audit" role="tab" aria-selected="false">审计日志</button>
@@ -166,8 +164,28 @@
         </div>
       </section>
     </main>
+
+    <!-- iPhone Thumb-Zone Bottom Tab Bar (visible <= 1024px) -->
+    <nav class="sl-mobile-nav" aria-label="移动端主导航">
+      <button type="button" class="sl-mob-btn active" data-mob-tab="center">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>日志状态</span>
+      </button>
+      <button type="button" class="sl-mob-btn" data-mob-tab="compose">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+        <span>发指令</span>
+      </button>
+      <button type="button" class="sl-mob-btn" id="sl-mob-gate-btn" data-mob-tab="gate">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+        <span id="sl-mob-gate-label">结果</span>
+      </button>
+      <button type="button" class="sl-mob-btn" data-mob-tab="files">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span>沙箱审计</span>
+      </button>
+    </nav>
   </div>
-  <script src="/deploy-config.js"></script>
-  <script src="/slice/app.js?v=20261219-5"></script>
+  <script src="/deploy-config.js?v=e23548dff3c7474cd6cc7e3ac7fef5784dc8a5ba"></script>
+  <script src="/slice/app.js?v=20261219-6"></script>
 </body>
 </html>

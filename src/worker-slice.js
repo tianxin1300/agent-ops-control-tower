@@ -846,12 +846,46 @@ async function syncRemoteVerificationStatus(fetchImpl, kv, env, run, events) {
   }
 
   let jobSummaryLines = [];
+  const failedSteps = [];
+  const failedJobIds = [];
   try {
     const jobsResp = (await githubFetch(fetchImpl, gh.token, `${basePath}/actions/runs/${matched.id}/jobs`)).json;
     for (const job of jobsResp?.jobs || []) {
       jobSummaryLines.push(`[actions] Job "${job.name}": ${job.conclusion || job.status}`);
+      if (job.conclusion && job.conclusion !== 'success' && job.conclusion !== 'skipped') {
+        failedJobIds.push(job.id);
+      }
       for (const step of job.steps || []) {
         jobSummaryLines.push(`  - ${step.name}: ${step.conclusion || step.status}`);
+        if (step.conclusion && step.conclusion !== 'success' && step.conclusion !== 'skipped') {
+          failedSteps.push(`${job.name} / ${step.name} (${step.conclusion})`);
+        }
+      }
+    }
+    if (matched.conclusion !== 'success' && failedJobIds.length > 0) {
+      try {
+        const logRes = await fetchImpl(`${GITHUB_API_ORIGIN}${basePath}/actions/jobs/${failedJobIds[0]}/logs`, {
+          headers: {
+            Authorization: `Bearer ${gh.token}`,
+            Accept: 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': 'agent-ops-control-tower-worker',
+          },
+          redirect: 'follow',
+        });
+        if (logRes.ok) {
+          const rawLog = await logRes.text();
+          const lines = rawLog.split(/\r?\n/).filter((l) => l.trim());
+          const tail = lines.slice(-18);
+          if (tail.length > 0) {
+            jobSummaryLines.push('[actions] 失败日志摘录:');
+            for (const l of tail) {
+              jobSummaryLines.push(`  ${l.slice(0, 320)}`);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal: step summary already captured above
       }
     }
   } catch {
@@ -900,9 +934,15 @@ async function syncRemoteVerificationStatus(fetchImpl, kv, env, run, events) {
       summary: `Remote Actions #${matched.id} succeeded for ${run.git.commit_sha.slice(0, 12)}`,
     });
   } else {
+    run.approval = null;
     run.verification.passed = false;
     run.verification.exit_code = 1;
-    run.error = { code: ERROR_CODES.EXECUTOR_FAILED, message: `GitHub Actions run #${matched.id} ended with conclusion="${matched.conclusion}"` };
+    if (failedSteps.length > 0) run.verification.failed_steps = failedSteps;
+    const stepDetail = failedSteps.length > 0 ? `；失败步骤：${failedSteps.join(', ')}` : '';
+    run.error = {
+      code: ERROR_CODES.EXECUTOR_FAILED,
+      message: `GitHub Actions run #${matched.id} 失败（conclusion="${matched.conclusion}"${stepDetail}）`,
+    };
     run.state = RUN_STATES.FAILED;
     run.state_history.push({ from: RUN_STATES.VERIFYING, to: RUN_STATES.FAILED, at: run.updated_at, note: run.error.message });
     pushEvent('state', { from: RUN_STATES.VERIFYING, to: RUN_STATES.FAILED, note: run.error.message });
@@ -1098,7 +1138,7 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
         });
         run.plan = aiResult.plan;
         run.summary = aiResult.summary;
-        run.verify_command = aiResult.verifyCommand;
+        run.verify_command = verifyCommand || aiResult.verifyCommand;
         run.ai_provider = aiResult.provider;
         run.ai_model = aiResult.model;
         run.state = RUN_STATES.PLANNED;
@@ -1185,6 +1225,7 @@ export async function handleSliceWorkerRequest(request, env, ctx, { fetchImpl = 
         const code = err instanceof WorkerSliceError ? err.code : ERROR_CODES.EXECUTOR_FAILED;
         const msg = redactText(err?.message || String(err));
         const fromState = run.state;
+        run.approval = null;
         run.state = RUN_STATES.FAILED;
         run.error = { code, message: msg };
         run.updated_at = new Date().toISOString();

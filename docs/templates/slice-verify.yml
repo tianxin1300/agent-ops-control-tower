@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout target branch
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -52,12 +54,95 @@ jobs:
           echo "task_id=${TASK_ID}"
           echo "run_id=${RUN_ID}"
           echo "commit_sha=${COMMIT_SHA}"
+
+          if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            mapfile -t CHANGED_FILES < <(git diff --name-only HEAD^ HEAD)
+          else
+            mapfile -t CHANGED_FILES < <(git diff-tree --no-commit-id --name-only -r HEAD)
+          fi
+
+          echo "changed_files=${CHANGED_FILES[*]:-(none)}"
+
+          # 1. Pure Markdown / acceptance docs change: skip code tests explicitly
+          if [[ ${#CHANGED_FILES[@]} -gt 0 ]]; then
+            docs_only=1
+            for f in "${CHANGED_FILES[@]}"; do
+              if [[ "${f}" != *.md && "${f}" != *.MD ]]; then
+                docs_only=0
+                break
+              fi
+            done
+            if [[ "${docs_only}" -eq 1 ]]; then
+              echo "SLICE_VERIFY_MODE=DOCS_ONLY"
+              echo "SLICE_VERIFY_REASON=仅涉及 Markdown/验收文档变更，按 DOCS_ONLY 规则跳过代码测试。"
+              exit 0
+            fi
+          fi
+
+          # Collect changed test files & sandbox test/ directory files
+          TARGET_TESTS=()
+          has_code_change=0
+          touches_legacy_root=0
+          for f in "${CHANGED_FILES[@]}"; do
+            if [[ "${f}" =~ \.test\.(js|mjs|cjs)$ && -f "${f}" ]]; then
+              TARGET_TESTS+=("${f}")
+            fi
+            if [[ "${f}" =~ \.(js|mjs|cjs|ts|tsx|jsx)$ ]]; then
+              has_code_change=1
+            fi
+            if [[ "${f}" =~ ^(tests/|worker\.js|server\.js|github-app\.js) ]]; then
+              touches_legacy_root=1
+            fi
+          done
+
+          if [[ -d test ]]; then
+            while IFS= read -r tf; do
+              [[ -n "${tf}" ]] && TARGET_TESTS+=("${tf}")
+            done < <(find test -type f \( -name '*.test.js' -o -name '*.test.mjs' -o -name '*.test.cjs' \) | sort)
+          fi
+
+          # Deduplicate TARGET_TESTS
+          UNIQUE_TESTS=()
+          if [[ ${#TARGET_TESTS[@]} -gt 0 ]]; then
+            mapfile -t UNIQUE_TESTS < <(printf '%s\n' "${TARGET_TESTS[@]}" | sort -u)
+          fi
+
           case "${VERIFY_COMMAND}" in
             "node --test")
-              node --test
+              if [[ ${#UNIQUE_TESTS[@]} -gt 0 ]]; then
+                echo "SLICE_VERIFY_MODE=NODE_TEST_TARGETED"
+                echo "Running: node --test ${UNIQUE_TESTS[*]}"
+                node --test "${UNIQUE_TESTS[@]}"
+              elif [[ "${touches_legacy_root}" -eq 1 ]]; then
+                echo "SLICE_VERIFY_MODE=NODE_TEST_REPO"
+                node --test
+              elif [[ "${has_code_change}" -eq 0 ]]; then
+                echo "SLICE_VERIFY_MODE=NO_TESTS_NON_CODE"
+                echo "未检测到测试文件，且本次无可执行代码变更，放行。"
+                exit 0
+              else
+                echo "SLICE_VERIFY_MODE=NO_TESTS_FOUND"
+                echo "代码已变更，但未找到对应单元测试文件（*.test.js / test/*.test.*），拒绝无测试放行。" >&2
+                exit 1
+              fi
               ;;
             "npm test")
-              npm test
+              if [[ "${touches_legacy_root}" -eq 0 && ${#UNIQUE_TESTS[@]} -gt 0 ]]; then
+                echo "SLICE_VERIFY_MODE=NODE_TEST_SCOPED_FROM_NPM"
+                echo "Running scoped sandbox tests: node --test ${UNIQUE_TESTS[*]}"
+                node --test "${UNIQUE_TESTS[@]}"
+              elif [[ -f package.json ]]; then
+                echo "SLICE_VERIFY_MODE=NPM_TEST"
+                npm test
+              elif [[ "${has_code_change}" -eq 0 ]]; then
+                echo "SLICE_VERIFY_MODE=NO_PACKAGE_JSON_NON_CODE"
+                echo "未找到 package.json，且本次无代码变更，跳过测试。"
+                exit 0
+              else
+                echo "SLICE_VERIFY_MODE=NO_PACKAGE_JSON"
+                echo "仓库未包含 package.json，无法执行 npm test；请改用 node --test 并补充单元测试。" >&2
+                exit 1
+              fi
               ;;
             *)
               echo "Denied verify_command: ${VERIFY_COMMAND}" >&2

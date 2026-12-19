@@ -16,6 +16,14 @@
   let activeFilePath = null;
   let logLines = [];
 
+  function setMobileView(view) {
+    const app = document.querySelector('.sl-app');
+    if (app) app.setAttribute('data-mob-view', view);
+    document.querySelectorAll('.sl-mob-btn').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-mob-tab') === view);
+    });
+  }
+
   async function api(url, opts) {
     const res = await fetch(apiUrl(url), opts);
     const data = await res.json().catch(() => ({}));
@@ -69,16 +77,49 @@
     $('sl-log-output').textContent = placeholder || '';
   }
 
+  function updateMobileGateButton(run) {
+    const gateBtn = $('sl-mob-gate-btn');
+    const gateLabel = $('sl-mob-gate-label');
+    if (!gateBtn || !gateLabel) return;
+    gateBtn.classList.remove('is-warn', 'is-err');
+    const state = run?.state || null;
+    if (state === 'AWAITING_APPROVAL') {
+      gateLabel.textContent = '待审批';
+      gateBtn.classList.add('is-warn');
+    } else if (state === 'FAILED' || state === 'TIMED_OUT' || state === 'CANCELLED') {
+      gateLabel.textContent = '失败详情';
+      gateBtn.classList.add('is-err');
+    } else if (state === 'APPROVED' || state === 'REJECTED') {
+      gateLabel.textContent = '审批结果';
+    } else {
+      gateLabel.textContent = '结果';
+    }
+  }
+
   function renderStepper(run) {
     const state = run?.state || null;
     const steps = $('sl-stepper').querySelectorAll('.sl-step');
     const isTerminal = ['APPROVED', 'REJECTED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(state);
     const currentIdx = STEP_ORDER.indexOf(state);
+    const hist = (run?.state_history || []).map((h) => h.to);
 
     steps.forEach((el) => {
       el.className = 'sl-step';
       const key = el.getAttribute('data-step');
-      if (!state) return;
+
+      if (key === 'AWAITING_APPROVAL') {
+        if ((state === 'FAILED' || state === 'TIMED_OUT' || state === 'CANCELLED') && !hist.includes('AWAITING_APPROVAL')) {
+          el.textContent = '6. 未进入审批';
+          el.classList.add('skipped');
+          return;
+        }
+        el.textContent = '6. 待审批';
+      }
+
+      if (!state) {
+        if (key === 'FINAL') el.textContent = '7. 终态';
+        return;
+      }
 
       if (key === 'FINAL') {
         if (state === 'APPROVED') {
@@ -102,10 +143,7 @@
       const idx = STEP_ORDER.indexOf(key);
       if (isTerminal) {
         if (state === 'APPROVED' || state === 'REJECTED') el.classList.add('done');
-        else {
-          const hist = (run.state_history || []).map((h) => h.to);
-          if (hist.includes(key)) el.classList.add('done');
-        }
+        else if (hist.includes(key)) el.classList.add('done');
       } else if (idx < currentIdx) {
         el.classList.add('done');
       } else if (idx === currentIdx) {
@@ -113,14 +151,18 @@
       }
     });
 
+    updateMobileGateButton(run);
     const isActive = run && !isTerminal && state !== 'AWAITING_APPROVAL';
     $('sl-cancel-btn').disabled = !isActive;
   }
 
   function renderApproval(run) {
     const bar = $('sl-approval-bar');
-    if (!run || (!run.approval && run.state !== 'AWAITING_APPROVAL')) {
+    const isBlockedFailure = !run || ['FAILED', 'TIMED_OUT', 'CANCELLED'].includes(run.state);
+    if (isBlockedFailure || (!run.approval && run.state !== 'AWAITING_APPROVAL')) {
       bar.hidden = true;
+      $('sl-approve-btn').disabled = true;
+      $('sl-reject-btn').disabled = true;
       return;
     }
 
@@ -143,7 +185,7 @@
       $('sl-reject-btn').disabled = true;
     } else {
       $('sl-approval-title').textContent = '已暂停在待审批状态（等待人工确认）';
-      $('sl-approval-note').textContent = approval.blocked_reason || '确认 Diff 与验证结果无误后，点击批准将变更写入 .slice-workspace/。';
+      $('sl-approval-note').textContent = approval.blocked_reason || '确认 Diff 与验证结果无误后，点击批准将变更写入工作区。';
       $('sl-approve-btn').disabled = !approval.can_approve;
       $('sl-reject-btn').disabled = false;
     }
@@ -172,24 +214,24 @@
     const raw = git?.git_diff || '';
     if (!raw) {
       box.textContent = git?.commit_sha ? '(无文件差异)' : '暂无 git diff 输出';
-      return;
-    }
-    box.innerHTML = '';
-    for (const line of raw.split('\n')) {
-      const span = document.createElement('span');
-      let cls = 'sl-git-diff-line';
-      if (line.startsWith('diff --git') || line.startsWith('index ') || line.startsWith('new file') || line.startsWith('deleted file') || line.startsWith('--- ') || line.startsWith('+++ ')) {
-        cls += ' meta';
-      } else if (line.startsWith('@@')) {
-        cls += ' hunk';
-      } else if (line.startsWith('+')) {
-        cls += ' add';
-      } else if (line.startsWith('-')) {
-        cls += ' del';
+    } else {
+      box.innerHTML = '';
+      for (const line of raw.split('\n')) {
+        const span = document.createElement('span');
+        let cls = 'sl-git-diff-line';
+        if (line.startsWith('diff --git') || line.startsWith('index ') || line.startsWith('new file') || line.startsWith('deleted file') || line.startsWith('--- ') || line.startsWith('+++ ')) {
+          cls += ' meta';
+        } else if (line.startsWith('@@')) {
+          cls += ' hunk';
+        } else if (line.startsWith('+')) {
+          cls += ' add';
+        } else if (line.startsWith('-')) {
+          cls += ' del';
+        }
+        span.className = cls;
+        span.textContent = line;
+        box.appendChild(span);
       }
-      span.className = cls;
-      span.textContent = line;
-      box.appendChild(span);
     }
 
     const canPushPr = Boolean(
@@ -220,7 +262,10 @@
       }
       $('sl-gh-pr-branch').textContent = `${pr.code_branch} -> ${pr.base_branch}`;
       $('sl-gh-pr-sha').textContent = pr.pr_head_sha || '-';
-      $('sl-gh-pr-match').textContent = `${pr.sha_match ? 'SHA 一致' : 'SHA 不一致'} · ${pr.merged ? '已合并' : '未合并（待审批）'}`;
+      const mergeLabel = pr.merged
+        ? '已合并'
+        : (run?.state === 'AWAITING_APPROVAL' ? '未合并（待审批）' : '未合并');
+      $('sl-gh-pr-match').textContent = `${pr.sha_match ? 'SHA 一致' : 'SHA 不一致'} · ${mergeLabel}`;
     }
   }
 
@@ -306,19 +351,19 @@
     statusData = await api('/api/slice/status');
     const aiBadge = $('sl-ai-badge');
     if (statusData.ai_configured) {
-      aiBadge.className = 'sl-meta-tag ok';
-      aiBadge.textContent = `真实 AI 已就绪: ${statusData.ai_model}`;
+      aiBadge.className = 'sl-meta-item ok';
+      aiBadge.textContent = `AI: ${statusData.ai_model}`;
     } else {
-      aiBadge.className = 'sl-meta-tag warn';
-      aiBadge.textContent = `未检测到 GEMINI_API_KEY（严格失败关闭，无 Mock）`;
+      aiBadge.className = 'sl-meta-item warn';
+      aiBadge.textContent = '缺少 GEMINI_API_KEY';
     }
-    $('sl-exec-badge').textContent = `执行器: ${statusData.executor_kind}`;
+    $('sl-exec-badge').textContent = statusData.executor_kind;
     const ghBadge = $('sl-gh-badge');
     if (statusData.github?.configured) {
-      ghBadge.className = 'sl-meta-tag ok';
-      ghBadge.textContent = `GitHub: ${statusData.github.repo}`;
+      ghBadge.className = 'sl-meta-item ok';
+      ghBadge.textContent = statusData.github.repo;
     } else {
-      ghBadge.className = 'sl-meta-tag';
+      ghBadge.className = 'sl-meta-item warn';
       ghBadge.textContent = 'GitHub 待配置';
       ghBadge.title = `需在服务端 Secrets 配置：${(statusData.github?.missing || []).join(', ')}`;
     }
@@ -425,7 +470,10 @@
       text.className = 'sl-run-text';
       text.textContent = run.instruction;
       btn.append(top, text);
-      btn.addEventListener('click', () => selectRun(run.id));
+      btn.addEventListener('click', () => {
+        setMobileView('center');
+        selectRun(run.id);
+      });
       list.appendChild(btn);
     }
   }
@@ -434,7 +482,7 @@
     closeStream();
     activeRunId = runId;
     showError('');
-    resetLogBox('正在连接实时事件流...');
+    resetLogBox('正在读取实时事件流...');
 
     const data = await api(`/api/slice/runs/${encodeURIComponent(runId)}`);
     activeRun = data.run;
@@ -497,6 +545,7 @@
         activeRun.state = ev.to;
         renderStepper(activeRun);
         renderRunMeta(activeRun);
+        renderApproval(activeRun);
       }
       if (['AWAITING_APPROVAL', 'APPROVED', 'REJECTED', 'FAILED', 'CANCELLED', 'TIMED_OUT'].includes(ev.to)) {
         const refreshed = await api(`/api/slice/runs/${encodeURIComponent(runId)}`).catch(() => null);
@@ -565,6 +614,7 @@
     const verifyCommand = $('sl-verify-cmd').value;
     if (!instruction) return;
     $('sl-start-btn').disabled = true;
+    setMobileView('center');
     try {
       const data = await api('/api/slice/runs', {
         method: 'POST',
@@ -679,9 +729,15 @@
 
   document.querySelectorAll('.sl-mob-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.sl-mob-btn').forEach((b) => b.classList.toggle('active', b === btn));
-      const target = $(btn.getAttribute('data-jump'));
-      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const targetTab = btn.getAttribute('data-mob-tab') || 'center';
+      setMobileView(targetTab);
+      if (targetTab === 'gate') {
+        const isErr = activeRun && ['FAILED', 'TIMED_OUT', 'CANCELLED'].includes(activeRun.state);
+        const anchor = $(isErr ? 'sl-error-banner' : 'sl-approval-anchor') || $('sl-stepper');
+        if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     });
   });
 
@@ -694,9 +750,13 @@
       await refreshRuns();
       const runs = await api('/api/slice/runs');
       if (runs.runs?.length > 0) {
+        setMobileView('center');
         await selectRun(runs.runs[0].id);
-      } else if (statusData?.trial_instruction) {
-        $('sl-instruction').value = statusData.trial_instruction;
+      } else {
+        setMobileView('compose');
+        if (statusData?.trial_instruction) {
+          $('sl-instruction').value = statusData.trial_instruction;
+        }
       }
     } catch (err) {
       showError(err.message);

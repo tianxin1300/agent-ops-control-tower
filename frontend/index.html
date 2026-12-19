@@ -811,9 +811,9 @@ a,.om-project-dot,.om-current-model{color:#d4d4d8!important}
 .slice-home-tag.ok{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.16);color:#86efac}
 .slice-home-tag.warn{border-color:rgba(245,158,11,.45);background:rgba(245,158,11,.16);color:#fcd34d}
 .slice-home-actions{display:flex;gap:8px;flex-wrap:wrap}
-.slice-home-cta{flex:1 1 200px;min-height:42px;padding:9px 16px!important;border:1px solid #3b82f6!important;border-radius:10px!important;background:#2563eb!important;color:#ffffff!important;font-size:13px!important;font-weight:700!important;text-decoration:none!important;display:inline-flex!important;align-items:center;justify-content:center}
+.slice-home-cta{flex:1 1 200px;min-height:44px;padding:10px 16px!important;border:1px solid #3b82f6!important;border-radius:10px!important;background:#2563eb!important;color:#ffffff!important;font-size:13px!important;font-weight:700!important;text-decoration:none!important;display:inline-flex!important;align-items:center;justify-content:center}
 .slice-home-cta:hover{background:#1d4ed8!important}
-.slice-home-dismiss{min-height:42px;padding:9px 12px!important;border-radius:10px!important;font-size:12px!important}
+.slice-home-dismiss{min-height:44px;padding:10px 12px!important;border-radius:10px!important;font-size:12px!important}
 .slice-auth-link{display:flex;align-items:center;justify-content:center;margin-top:12px;min-height:40px;padding:8px 12px;border:1px solid #3b82f6!important;border-radius:10px;background:#1e3a8a!important;color:#ffffff!important;font-size:12px;font-weight:700;text-decoration:none!important}
 .slice-auth-link:hover{background:#1d4ed8!important}
 @media(max-width:640px){.slice-home-card{margin:8px 10px 4px;padding:14px}.slice-entry-link{padding:5px 9px!important;font-size:11px!important}}
@@ -902,8 +902,8 @@ body.runner-terminal-open{overflow:hidden!important}
   <section id="slice-home-card" class="slice-home-card" aria-label="Slice 1 本地试跑入口">
     <div class="slice-home-top">
       <div>
-        <h2 class="slice-home-title">Slice 1 试跑工作台（日志 / Git Diff / 待审批）</h2>
-        <p class="slice-home-sub">查看真实 AI 改码、隔离执行器 <code>node --test</code> 实时日志、commit SHA 与完整 git diff。</p>
+        <h2 class="slice-home-title">Slice 1 试跑工作台（日志 / Git Diff / 结果与审批）</h2>
+        <p class="slice-home-sub">查看真实 AI 改码、远程验证实时日志、commit SHA 与完整 git diff。</p>
       </div>
     </div>
     <div id="slice-home-meta" class="slice-home-meta">
@@ -3483,9 +3483,10 @@ checkStatus();
   if (hideBtn) hideBtn.onclick = () => { card.hidden = true; };
   const stateEl = document.getElementById("slice-home-state");
   const runEl = document.getElementById("slice-home-run");
+  const sliceBase = (typeof GATEWAY === "string" && GATEWAY) ? GATEWAY.replace(/\/+$/, "") : "";
   Promise.all([
-    fetch("/api/slice/status", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null),
-    fetch("/api/slice/runs", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch(sliceBase + "/api/slice/status", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch(sliceBase + "/api/slice/runs", {cache: "no-store"}).then(r => r.ok ? r.json() : null).catch(() => null),
   ]).then(([st, rn]) => {
     if (st && st.ok && stateEl) {
       stateEl.textContent = st.ai_configured ? ("执行器就绪 · AI: " + st.ai_model) : "执行器就绪（待配置 AI Key）";

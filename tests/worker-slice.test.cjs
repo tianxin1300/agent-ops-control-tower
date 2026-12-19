@@ -382,3 +382,47 @@ test('WORKER-SLICE-07: status and Gemini call unify SLICE_GEMINI_MODEL and defau
   assert.match(customGeminiCall.url, /\/models\/gemini-3\.8-flash:generateContent$/);
 });
 
+test('WORKER-SLICE-08: Actions failure sets FAILED, approval=null, exposes failed step, and UI hides approval', async () => {
+  const { handleSliceWorkerRequest } = await import('../src/worker-slice.js');
+  const kv = new MemoryKV();
+  const { mockFetch } = makeMockFetch({ workflowExists: true, actionsConclusion: 'failure' });
+  const env = {
+    KV: kv,
+    GEMINI_API_KEY: 'AIzaTestKeyOnlyForUnitTest0000000',
+    SLICE_GITHUB_TOKEN: 'ghp_dummy_token_000000000000000000',
+    SLICE_GITHUB_REPO: 'tianxin1300/openmanus-v2',
+  };
+
+  const startRes = await handleSliceWorkerRequest(
+    new Request('https://example.workers.dev/api/slice/runs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ instruction: 'add docs', verify_command: 'node --test' }),
+    }),
+    env,
+    {},
+    { fetchImpl: mockFetch }
+  );
+  assert.equal(startRes.status, 202);
+  const { run } = await startRes.json();
+
+  const pollRes = await handleSliceWorkerRequest(
+    new Request(`https://example.workers.dev/api/slice/runs/${run.id}/events?after=0&mode=poll`),
+    env,
+    {},
+    { fetchImpl: mockFetch }
+  );
+  assert.equal(pollRes.status, 200);
+  const polled = await pollRes.json();
+  assert.equal(polled.state, 'FAILED');
+  assert.equal(polled.run.approval, null);
+  assert.equal(polled.run.error.code, 'EXECUTOR_FAILED');
+  assert.match(polled.run.error.message, /Run allowlisted verification/);
+  assert.deepEqual(polled.run.verification.failed_steps, ['verify / Run allowlisted verification (failure)']);
+
+  const sliceJs = await fs.readFile(path.join(__dirname, '..', 'frontend', 'slice', 'app.js'), 'utf8');
+  assert.match(sliceJs, /isBlockedFailure/);
+  assert.match(sliceJs, /6\. 未进入审批/);
+});
+
+
