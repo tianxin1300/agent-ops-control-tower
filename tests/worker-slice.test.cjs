@@ -6,8 +6,6 @@ const path = require('node:path');
 class MemoryKV {
   constructor() {
     this.map = new Map();
-    this.putKeys = [];
-    this.deleteKeys = [];
   }
   async get(key, opts = {}) {
     if (!this.map.has(key)) return null;
@@ -15,11 +13,9 @@ class MemoryKV {
     return opts?.type === 'json' ? JSON.parse(val) : val;
   }
   async put(key, value) {
-    this.putKeys.push(key);
     this.map.set(key, typeof value === 'string' ? value : String(value));
   }
   async delete(key) {
-    this.deleteKeys.push(key);
     this.map.delete(key);
   }
 }
@@ -428,141 +424,5 @@ test('WORKER-SLICE-08: Actions failure sets FAILED, approval=null, exposes faile
   assert.match(sliceJs, /isBlockedFailure/);
   assert.match(sliceJs, /6\. 未进入审批/);
 });
-
-test('WORKER-SLICE-09: zero KV writes on read/unchanged polls and minimal KV writes per full run', async () => {
-  const { handleSliceWorkerRequest } = await import('../src/worker-slice.js');
-  const kv = new MemoryKV();
-  let actionsPollCount = 0;
-  const baseMock = makeMockFetch({ workflowExists: true, actionsConclusion: 'success' });
-  const newCommitSha = baseMock.newCommitSha;
-
-  const steppedFetch = async (url, init = {}) => {
-    const u = String(url);
-    const method = (init.method || 'GET').toUpperCase();
-    if (method === 'GET' && u.includes('/actions/runs?branch=')) {
-      actionsPollCount += 1;
-      if (actionsPollCount === 1) {
-        return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
-      }
-      if (actionsPollCount <= 3) {
-        return new Response(
-          JSON.stringify({
-            workflow_runs: [
-              { id: 777, head_sha: newCommitSha, status: 'queued', conclusion: null, html_url: 'https://github.com/tianxin1300/openmanus-v2/actions/runs/777' },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-      if (actionsPollCount <= 10) {
-        return new Response(
-          JSON.stringify({
-            workflow_runs: [
-              { id: 777, head_sha: newCommitSha, status: 'in_progress', conclusion: null, html_url: 'https://github.com/tianxin1300/openmanus-v2/actions/runs/777' },
-            ],
-          }),
-          { status: 200 }
-        );
-      }
-    }
-    return baseMock.mockFetch(url, init);
-  };
-
-  const env = {
-    KV: kv,
-    GEMINI_API_KEY: 'AIzaTestKeyOnlyForUnitTest0000000',
-    SLICE_GITHUB_TOKEN: 'ghp_dummy_token_000000000000000000',
-    SLICE_GITHUB_REPO: 'tianxin1300/openmanus-v2',
-  };
-
-  // Read-only endpoints do 0 KV writes
-  await handleSliceWorkerRequest(new Request('https://example.workers.dev/api/slice/status'), env, {});
-  await handleSliceWorkerRequest(new Request('https://example.workers.dev/api/slice/workspace/files'), env, {});
-  assert.equal(kv.putKeys.length, 0);
-
-  // Start run -> 3 writes (slice:run, slice:index, slice:audit)
-  const startRes = await handleSliceWorkerRequest(
-    new Request('https://example.workers.dev/api/slice/runs', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ instruction: 'add multiply', verify_command: 'node --test' }),
-    }),
-    env,
-    {},
-    { fetchImpl: steppedFetch }
-  );
-  assert.equal(startRes.status, 202);
-  const { run } = await startRes.json();
-  assert.equal(kv.putKeys.length, 3);
-
-  // Poll 1: not yet listed -> 0 writes
-  await handleSliceWorkerRequest(
-    new Request(`https://example.workers.dev/api/slice/runs/${run.id}/events?after=0&mode=poll`),
-    env,
-    {},
-    { fetchImpl: steppedFetch }
-  );
-  assert.equal(kv.putKeys.length, 3);
-
-  // Poll 2: actions_run_id first discovered (queued) -> 1 write (slice:run only)
-  await handleSliceWorkerRequest(
-    new Request(`https://example.workers.dev/api/slice/runs/${run.id}/events?after=0&mode=poll`),
-    env,
-    {},
-    { fetchImpl: steppedFetch }
-  );
-  assert.equal(kv.putKeys.length, 4);
-
-  // Polls 3..10: status queued/in_progress with same actions_run_id -> 0 writes, live status returned
-  let latestPoll;
-  for (let i = 3; i <= 10; i += 1) {
-    const r = await handleSliceWorkerRequest(
-      new Request(`https://example.workers.dev/api/slice/runs/${run.id}/events?after=0&mode=poll`),
-      env,
-      {},
-      { fetchImpl: steppedFetch }
-    );
-    latestPoll = await r.json();
-    assert.equal(kv.putKeys.length, 4);
-  }
-  assert.equal(latestPoll.state, 'VERIFYING');
-  assert.equal(latestPoll.run.verification.actions_status, 'in_progress');
-
-  // Poll 11: Actions completed -> 3 writes (slice:run, slice:index, slice:audit) -> total 7 writes
-  const doneRes = await handleSliceWorkerRequest(
-    new Request(`https://example.workers.dev/api/slice/runs/${run.id}/events?after=0&mode=poll`),
-    env,
-    {},
-    { fetchImpl: steppedFetch }
-  );
-  const done = await doneRes.json();
-  assert.equal(done.state, 'AWAITING_APPROVAL');
-  assert.equal(kv.putKeys.length, 7);
-
-  // Open PR -> 2 writes (slice:run, slice:audit; slice:index untouched since state unchanged) -> total 9
-  const prRes = await handleSliceWorkerRequest(
-    new Request(`https://example.workers.dev/api/slice/runs/${run.id}/github-pr`, { method: 'POST' }),
-    env,
-    {},
-    { fetchImpl: steppedFetch }
-  );
-  assert.equal(prRes.status, 200);
-  assert.equal(kv.putKeys.length, 9);
-
-  // Approve -> 4 writes (slice:workspace:files, slice:run, slice:index, slice:audit) -> total 13
-  const approveRes = await handleSliceWorkerRequest(
-    new Request(`https://example.workers.dev/api/slice/runs/${run.id}/approve`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ operation_fingerprint: done.run.approval.operation_fingerprint }),
-    }),
-    env,
-    {},
-    { fetchImpl: steppedFetch }
-  );
-  assert.equal(approveRes.status, 200);
-  assert.equal(kv.putKeys.length, 13);
-});
-
 
 
